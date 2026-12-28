@@ -143,7 +143,7 @@ validate_config() {
     # sets ship on the install media). FS_PROFILE replaces Void's FILESYSTEM.
     local -a required=(
         TARGET_DISK FS_PROFILE HOSTNAME TIMEZONE LOCALE
-        USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH
+        "${ACCOUNT_VARS[@]}"
     )
     local var
     for var in "${required[@]}"; do

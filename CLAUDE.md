@@ -58,7 +58,7 @@ lib/                    — Library modules (SOURCED, never executed)
 │                         has_network/ensure_dns(ping -t), check_dependencies,
 │                         generate_password_hash (openssl passwd -6), try_resume_from_disk,
 │                         countdown, bytes_to_human
-├── dialog.sh           — TUI wrapper (bsddialog/gum/dialog/whiptail); primitives
+├── dialog.sh           — TUI wrapper (gum/dialog/whiptail; NOT bsddialog); primitives
 │                         (msgbox/yesno/menu/radiolist/checklist/inputbox/passwordbox/
 │                         infobox/textbox/gauge); register_wizard_screens + run_wizard;
 │                         bundled gum extraction; dialogrc theme
@@ -291,6 +291,13 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 
 ## Known patterns and pitfalls
 
+- **`bsddialog` is not a TUI backend here.** `check_dependencies` and `init_dialog` both ask `_find_dialog_backend`
+  (`lib/dialog.sh`), which counts the bundled gum — on the install media it is the only usable one.
+- **Preset skip stops at `screen_user_config`** when anything in `ACCOUNT_VARS` (`lib/constants.sh`) is empty, then goes
+  to the summary. `validate_config` requires the same list. Going back from that screen ends the skip.
+- **Back never lands on `screen_preset_save`** (`run_wizard`): "No" there returned to the summary and its errors.
+- **gum splits `--selected` on commas** — escape them as `\,`.
+
 The whole installer runs under `set -Eeuo pipefail` + `shopt -s inherit_errexit`. The classic
 set-e / pipefail / dialog-arity traps carried over from the Linux family that STILL apply:
 
@@ -338,6 +345,7 @@ bash tests/test_config.sh        # Config save/load round-trip
 bash tests/test_hardware.sh      # Hardware detection / parsing
 bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
 bash tests/test_validate.sh      # validate_config() pre-install safety gate
+bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)
