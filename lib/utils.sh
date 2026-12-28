@@ -153,10 +153,9 @@ check_dependencies() {
         fi
     done
 
-    # TUI backend: bsddialog (FreeBSD base) or bundled gum or dialog/whiptail
-    if ! command -v bsddialog &>/dev/null && ! command -v gum &>/dev/null \
-        && ! command -v dialog &>/dev/null && ! command -v whiptail &>/dev/null; then
-        missing+=("bsddialog|gum|dialog")
+    # TUI backend — the same question init_dialog asks, bundled gum included
+    if ! _find_dialog_backend; then
+        missing+=("gum|dialog|whiptail")
     fi
 
     if [[ ${#missing[@]} -gt 0 ]]; then
