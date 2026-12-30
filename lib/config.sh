@@ -49,6 +49,7 @@ _config_plain_lines() {
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
 
+    [[ -r "${file}" ]] || return 1
     while IFS= read -r line || [[ -n "${line}" ]]; do
         (( line_num++ )) || true
         line="${line%$'\r'}"     # a file saved on Windows

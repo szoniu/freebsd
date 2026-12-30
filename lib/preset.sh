@@ -25,7 +25,9 @@ preset_export() {
 
     # It carries password hashes: a new file (mktemp makes it 0600) in place of the old
     # one, which may belong to somebody else and stay readable for them.
+    # A directory is no place for it: mv would put it inside, under a random name.
     local new
+    if [[ -d "${file}" ]]; then eerror "${file} is a directory"; return 1; fi
     new=$(mktemp "${file}.XXXXXX") || return 1
 
     {
