@@ -65,7 +65,7 @@ for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP=
              "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
              "EXTRA_PACKAGES='vim | sh'" "EXTRA_PACKAGES='vim --repository http://x/'" "DESKTOP_EXTRAS='-X /tmp/x'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" \
-             "ARC_MAX_BYTES='a[\$(touch ${RAN})]'" "ZFS_POOL_NAME='x\";touch ${RAN};\"'" "PRIV_TOOL='doas;touch ${RAN}'" "LOCALE_CLASS='x:path=/tmp'"; do
+             "ARC_MAX_BYTES='a[\$(touch ${RAN})]'" "ZFS_POOL_NAME='x\";touch ${RAN};\"'" "PRIV_TOOL='doas;touch ${RAN}'" "TIMEZONE='../../../etc/master.passwd'" "LOCALE_CLASS='x:path=/tmp'"; do
     assert_eq "refused: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
 
@@ -81,6 +81,7 @@ while IFS='=' read -r _name _text; do
     printf '%s=%s\n' "${_name}" "${_text@Q}" > "${F}"
     assert_eq "${_name}: ${_text}" "${_text}" "$(_value "${_name}")"
 done <<'GOOD'
+TIMEZONE=America/Port-au-Prince
 ZFS_POOL_OPTS=-O compression=lz4 -O atime=off
 BOOT_TYPE=BIOS+UEFI
 KEYMAP=pl.kbd

@@ -98,6 +98,9 @@ _config_values_fit() (
             USERNAME|LOCALE_CLASS|ZFS_POOL_NAME|PRIV_TOOL)
                 if [[ "${value}" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
+            TIMEZONE)     # copied from below zoneinfo: "../" would put any file into /etc/localtime
+                if [[ "${value}" =~ ^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)?$ ]]; then continue; fi
+                eerror "${name} has to be a name like Europe/Warsaw" ;;
             TARGET_DISK|*_PARTITION)
                 if [[ "${value}" =~ ^((/dev/)?[A-Za-z0-9_][A-Za-z0-9_./:@+=,-]*)?$ ]]; then continue; fi
                 eerror "${name} has to be the name of a device" ;;
