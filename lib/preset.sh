@@ -23,14 +23,14 @@ preset_export() {
     dir="$(dirname "${file}")"
     mkdir -p "${dir}"
 
-    # The preset carries the portable config INCLUDING the $6$ password hashes
-    # (the preset-skip flow in run_wizard reuses them, skipping user_config), so
-    # write it 0600 like config_save — never world-readable.
-    (
-        umask 077
-        {
+    # It carries password hashes: a new file (mktemp makes it 0600) in place of the old
+    # one, which may belong to somebody else and stay readable for them.
+    local new
+    new=$(mktemp "${file}.XXXXXX") || return 1
+
+    {
         echo "#!/usr/bin/env bash"
-        echo "# Void TUI Installer Preset"
+        echo "# FreeBSD TUI Installer Preset"
         echo "# Exported: $(date -Iseconds)"
         echo "# Version: ${INSTALLER_VERSION}"
         echo "# Host: $(hostname 2>/dev/null || echo unknown)"
@@ -61,8 +61,7 @@ preset_export() {
                 echo "${var}=${!var@Q}"
             fi
         done
-        } > "${file}"
-    )
+    } > "${new}" && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
 
     einfo "Preset exported to ${file}"
 }
