@@ -81,6 +81,12 @@ _config_values_fit() (
     source "$1"
     while IFS='=' read -r name _; do
         value="${!name}"
+        # A word starting with "-" is an option to the package manager, another
+        # repository for instance
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS|GPU_FW_FLAVORS|DRM_PKG)$ && " ${value}" == *[[:space:]]-* ]]; then
+            eerror "${name} must not contain options, only names"
+            bad=1; continue
+        fi
         case "${name}" in
             SWAP_SIZE_MIB|ARC_MAX_BYTES)
                 if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
@@ -88,7 +94,7 @@ _config_values_fit() (
             *_PASSWORD_HASH)
                 if [[ "${value}" =~ ^[]A-Za-z0-9./\$=,\!*_[-]*$ ]]; then continue; fi
                 eerror "${name} has to be a password hash" ;;
-            USERNAME)
+            USERNAME|LOCALE_CLASS|ZFS_POOL_NAME|PRIV_TOOL)
                 if [[ "${value}" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
             TARGET_DISK|*_PARTITION)

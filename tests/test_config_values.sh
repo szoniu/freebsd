@@ -63,9 +63,9 @@ assert_eq "an unknown name is skipped, not run" "0 quiet before pl" "$(_loads "N
 echo "=== Text that would become a command later on ==="
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
              "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
-             "EXTRA_PACKAGES='vim | sh'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
+             "EXTRA_PACKAGES='vim | sh'" "EXTRA_PACKAGES='vim --repository http://x/'" "DESKTOP_EXTRAS='-X /tmp/x'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" \
-             "ARC_MAX_BYTES='a[\$(touch ${RAN})]'" "ZFS_POOL_NAME='x\";touch ${RAN};\"'" "PRIV_TOOL='doas;touch ${RAN}'"; do
+             "ARC_MAX_BYTES='a[\$(touch ${RAN})]'" "ZFS_POOL_NAME='x\";touch ${RAN};\"'" "PRIV_TOOL='doas;touch ${RAN}'" "LOCALE_CLASS='x:path=/tmp'"; do
     assert_eq "refused: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
 
@@ -149,6 +149,9 @@ assert_eq "…and nothing else is left" "1" "$(find "${T}" -maxdepth 1 -name 'co
 printf '%s\n' "HOSTNAME='box'" "KEYMAP=\$(touch ${RAN})" > "${F}"; rm -f "${RAN}"
 rc=0; ( preset_compare "${F}" ) >/dev/null 2>&1 || rc=$?
 assert_eq "comparing with a preset runs nothing either" "1 quiet" "${rc} $([[ -e "${RAN}" ]] && echo RAN || echo quiet)"
+printf '%s\n' "FULLNAME=\$'x\\na[\$(touch ${RAN})]=y'" > "${F}"
+( preset_compare "${F}" ) >/dev/null 2>&1 || true
+assert_eq "…nor a command in the second line of a value" "quiet" "$([[ -e "${RAN}" ]] && echo RAN || echo quiet)"
 printf '%s\n' "HOSTNAME='box'" > "${F}"
 assert_eq "…and still shows the difference" "DIFF: HOSTNAME: preset='box' current='mine'" "$(HOSTNAME=mine; preset_compare "${F}" 2>/dev/null | grep HOSTNAME || true)"
 

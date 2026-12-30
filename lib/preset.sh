@@ -103,33 +103,29 @@ preset_import() {
 }
 
 # preset_compare — Compare preset with current config, return differences
+#
+# The preset is sourced in a subshell and compared there. Printing its values and reading
+# them back line by line took the second line of a value for a name, and ${!name} runs a
+# command standing in an index: FULLNAME=$'x\na[$(command)]=y'.
 preset_compare() {
-    local file="$1"
-    local -A preset_vals=()
+    local file="$1" safe_file var rc=0
+    local -A now=()
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/freebsd-preset-cmp.XXXXXX") || return 1
+    for var in "${CONFIG_VARS[@]}"; do now["${var}"]="${!var:-}"; done
 
-    # Source preset into a subshell to get unquoted values
-    local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-preset-cmp.XXXXXX")
-
-    if ! _config_plain_lines "${file}" > "${safe_file}"; then
-        rm -f "${safe_file}"
-        return 1
+    if _config_plain_lines "${file}" > "${safe_file}"; then
+        (
+            # shellcheck disable=SC1090
+            source "${safe_file}" 2>/dev/null
+            for var in "${CONFIG_VARS[@]}"; do
+                if [[ "${!var:-}" != "${now[${var}]}" ]]; then
+                    echo "DIFF: ${var}: preset='${!var:-}' current='${now[${var}]}'"
+                fi
+            done
+        )
+    else
+        rc=1
     fi
-
-    # Source to get unquoted values, then compare
-    local var
-    (
-        # shellcheck disable=SC1090
-        source "${safe_file}" 2>/dev/null
-        for var in "${CONFIG_VARS[@]}"; do
-            echo "${var}=${!var:-}"
-        done
-    ) | while IFS='=' read -r key value; do
-        local current="${!key:-}"
-        if [[ "${current}" != "${value}" ]]; then
-            echo "DIFF: ${key}: preset='${value}' current='${current}'"
-        fi
-    done
-
     rm -f "${safe_file}"
+    return "${rc}"
 }

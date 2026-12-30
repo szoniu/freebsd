@@ -107,7 +107,8 @@ chroot_teardown() {
     umount -f "${MOUNTPOINT}/dev" 2>/dev/null || true
     umount -f "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
-        zpool export "${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}" 2>/dev/null || true
+        # Exported once, it is not ours any more; one still in use is tried again on exit
+        if zpool export "${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}" 2>/dev/null; then _TARGET_MOUNTED=0; fi
     else
         umount -f "${MOUNTPOINT}" 2>/dev/null || true
     fi
