@@ -297,6 +297,9 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
   to the summary. `validate_config` requires the same list. Going back from that screen ends the skip.
 - **Back never lands on `screen_preset_save`** (`run_wizard`): "No" there returned to the summary and its errors.
 - **gum splits `--selected` on commas** — escape them as `\,`.
+- **gum is unpacked into a new `mktemp -d` directory in every run** and deleted by `remove_bundled_gum` in the exit trap.
+  Never a fixed path under `/tmp`: root would run what another user put there. The shell function `gum()` calls it,
+  `PATH` stays as it was: anybody can read the name of the directory, and once it is deleted that name is free.
 
 The whole installer runs under `set -Eeuo pipefail` + `shopt -s inherit_errexit`. The classic
 set-e / pipefail / dialog-arity traps carried over from the Linux family that STILL apply:
@@ -346,6 +349,7 @@ bash tests/test_hardware.sh      # Hardware detection / parsing
 bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
 bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
+bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)

@@ -18,7 +18,7 @@ trap 'rm -rf "${TEST_TMPDIR}"' EXIT
 export LOG_FILE="${TEST_TMPDIR}/test.log"
 export SKIPPED_LOG="${TEST_TMPDIR}/skipped.log"
 export CHECKPOINT_DIR="${TEST_TMPDIR}/checkpoints"
-export GUM_CACHE_DIR="${TEST_TMPDIR}/gumcache"
+export TMPDIR="${TEST_TMPDIR}"
 export DRY_RUN=1
 : > "${LOG_FILE}"
 
@@ -154,7 +154,7 @@ assert_eq "radiolist: przecinek poprzedzony ukośnikiem" 'a — Opcja (x\, y)' \
 echo "=== Backend okien: kontrola zależności pyta o to samo co wybór (#30) ==="
 
 # _deps <narzędzia TUI...> — check_dependencies z PATH-em złożonym z zaślepek.
-# DATA_DIR bez archiwum oznacza system bez dołączonego gumu.
+# Bez archiwum w DATA_DIR to system bez dołączonego gumu.
 _deps() {
     (
         local bin="${TEST_TMPDIR}/deps" t
@@ -164,17 +164,17 @@ _deps() {
         done
         # chmod przed dowiązaniami: idzie za nimi, więc ruszyłby prawdziwe /usr/bin.
         chmod +x "${bin}/"*
-        for t in date tee; do ln -s "$(command -v "${t}")" "${bin}/${t}"; done
-        DATA_DIR="${TEST_TMPDIR}/nodata"
-        [[ -x "${GUM_CACHE_DIR}/gum" ]] || GUM_CACHE_DIR="${TEST_TMPDIR}/nogum"
+        for t in date tee tar gzip mktemp rm; do ln -s "$(command -v "${t}")" "${bin}/${t}"; done
+        DATA_DIR="${TEST_TMPDIR}/archive"
         PATH="${bin}"; hash -r
         check_dependencies >/dev/null 2>&1 && echo ok || echo brak
     )
 }
 assert_eq "samo bsddialog nie wystarcza"        "brak" "$(_deps bsddialog)"
 assert_eq "dialog wystarcza"                    "ok"   "$(_deps dialog)"
-mkdir -p "${GUM_CACHE_DIR}"
-printf '#!/bin/sh\n' > "${GUM_CACHE_DIR}/gum"; chmod +x "${GUM_CACHE_DIR}/gum"
+_in="gum_${GUM_VERSION}_Freebsd_x86_64"; mkdir -p "${TEST_TMPDIR}/pack/${_in}" "${TEST_TMPDIR}/archive"
+printf '#!/bin/sh\n' > "${TEST_TMPDIR}/pack/${_in}/gum"; chmod +x "${TEST_TMPDIR}/pack/${_in}/gum"
+tar czf "${TEST_TMPDIR}/archive/gum.tar.gz" -C "${TEST_TMPDIR}/pack" "${_in}"
 assert_eq "dołączony gum obok bsddialog wystarcza" "ok" "$(_deps bsddialog)"
 
 # ---------------------------------------------------------------------------
