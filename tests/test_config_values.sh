@@ -142,6 +142,8 @@ assert_eq "a link leads anywhere" "no" "$(ln -s "${F}" "${T}/link"; F="${T}/link
 printf '%s\n' "TARGET_DISK='/dev/null'" "NOBODY='x'" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
 _install() { PATH="${T}/owner:${PATH}" OWNER="$1" bash "${SCRIPT_DIR}/install.sh" --install --dry-run --non-interactive "${@:2}" 2>&1 < /dev/null || true; }
 assert_eq "--install stops at somebody else's, before it is read" "1 0" "$(_install 4321 > "${T}/out"; grep -c 'was not written by root or by you' "${T}/out" || true) $(grep -c 'NOBODY' "${T}/out" || true)"
+rm -f "${T}/absent"
+assert_eq "…and at one that is not there: put there a moment later, it would be read unchecked" "1 0" "$(CONFIG_FILE="${T}/absent" _install "" > "${T}/out"; grep -c 'Configuration file not found' "${T}/out" || true) $( ( CONFIG_FILE="${T}/absent"; require_own_config ) >/dev/null 2>&1 && echo 1 || echo 0)"
 assert_eq "…reads one's own" "0 1" "$(_install "" > "${T}/out"; grep -c 'was not written by' "${T}/out" || true) $(grep -c 'NOBODY' "${T}/out" || true)"
 assert_eq "…and one that is named, whoever wrote it" "0 1" "$(_install 4321 --config "${CONFIG_FILE}" > "${T}/out"; grep -c 'was not written by' "${T}/out" || true) $(grep -c 'NOBODY' "${T}/out" || true)"
 

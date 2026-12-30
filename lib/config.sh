@@ -131,8 +131,12 @@ config_is_ours() {
 }
 
 # require_own_config — Stop at a config nobody has named and somebody else has written
+#
+# One that is not there stops it as well: let through, it could be put there by somebody
+# else before config_load reads it.
 require_own_config() {
-    if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]] || config_is_ours "${CONFIG_FILE}"; then return 0; fi
+    if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]]; then die "Configuration file not found: ${CONFIG_FILE}. Make one with ./install.sh --configure, or name yours with --config"; fi
+    if config_is_ours "${CONFIG_FILE}"; then return 0; fi
     die "${CONFIG_FILE} was not written by root or by you, or others can change it. Nothing was changed. If it is the one you want, look into it and name it: ./install.sh --install --config ${CONFIG_FILE}"
 }
 

@@ -313,24 +313,25 @@ try_resume_from_disk() {
     RESUME_FOUND_FSTYPE=""
     export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE
     # Same-session config in /tmp?
-    if [[ "${CONFIG_GIVEN:-0}" != "1" ]]; then require_own_config; fi
-    if [[ -f "${CONFIG_FILE}" ]]; then
+    if [[ -e "${CONFIG_FILE}" || -L "${CONFIG_FILE}" ]]; then
+        if [[ "${CONFIG_GIVEN:-0}" != "1" ]]; then require_own_config; fi
         RESUME_FOUND_PARTITION="${CONFIG_FILE}"
         return 0
     fi
     # Try importing each visible ZFS pool read-only and reading our saved config.
-    local pool cfg probe copy
+    local pool cfg probe copy found=0
     probe=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 2
     for pool in $(zpool import 2>/dev/null | awk '/^[[:space:]]*pool:/{print $2}'); do
         if zpool import -fN -o readonly=on -R "${probe}" "${pool}" 2>/dev/null; then
             cfg="${probe}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")"
             if [[ -f "${cfg}" ]]; then
                 # It carries password hashes: a new file, not one that is there already
-                copy=$(mktemp "${CONFIG_FILE}.XXXXXX") && cp "${cfg}" "${copy}" && mv -f "${copy}" "${CONFIG_FILE}" || true
+                copy=$(mktemp "${CONFIG_FILE}.XXXXXX") && cp "${cfg}" "${copy}" && mv -f "${copy}" "${CONFIG_FILE}" && found=1 || true
                 RESUME_FOUND_PARTITION="${pool}"
             fi
             zpool export "${pool}" 2>/dev/null || true
-            if [[ -f "${CONFIG_FILE}" ]]; then rmdir "${probe}" 2>/dev/null || true; return 0; fi
+            # Only the one from the disk: somebody else can have put a file there by now
+            if [[ ${found} -eq 1 ]]; then rmdir "${probe}" 2>/dev/null || true; return 0; fi
         fi
     done
     rmdir "${probe}" 2>/dev/null || true
