@@ -313,6 +313,7 @@ try_resume_from_disk() {
     RESUME_FOUND_FSTYPE=""
     export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE
     # Same-session config in /tmp?
+    if [[ "${CONFIG_GIVEN:-0}" != "1" ]]; then require_own_config; fi
     if [[ -f "${CONFIG_FILE}" ]]; then
         RESUME_FOUND_PARTITION="${CONFIG_FILE}"
         return 0

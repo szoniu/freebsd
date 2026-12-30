@@ -115,6 +115,7 @@ Options:
 EOF
 }
 
+CONFIG_GIVEN=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --configure) MODE="configure"; shift ;;
@@ -122,7 +123,7 @@ while [[ $# -gt 0 ]]; do
         --resume)    MODE="resume"; shift ;;
         --config)
             [[ $# -lt 2 ]] && die "--config requires a file argument"
-            CONFIG_FILE="$2"; shift 2 ;;
+            CONFIG_FILE="$2"; CONFIG_GIVEN=1; shift 2 ;;
         --dry-run)   DRY_RUN=1; shift ;;
         --force)     FORCE=1; shift ;;
         --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -248,6 +249,7 @@ main() {
             run_configuration_wizard
             ;;
         install)
+            if [[ ${CONFIG_GIVEN} -eq 0 ]]; then require_own_config; fi
             config_load "${CONFIG_FILE}"
             deserialize_detected_oses
             finalize_config

@@ -115,6 +115,27 @@ _config_values_fit() (
     exit "${bad}"
 )
 
+# config_is_ours <file> — Was it put there by root, or by whoever runs this?
+#
+# The file of a fixed name in /tmp can be anybody's, and plain values are enough for harm:
+# another disk, the hash of somebody else's password. sudo and doas say who has asked, so
+# --configure as a user and then "sudo ./install.sh --install" works. ls, because every
+# system has its own stat.
+config_is_ours() {
+    local mode owner asked="${SUDO_UID:-}"
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
+    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi     # others can write to it
+    if [[ -z "${asked}" && -n "${DOAS_USER:-}" ]]; then asked=$(id -u "${DOAS_USER}" 2>/dev/null) || asked=""; fi
+    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]] || [[ "${EUID}" == "0" && -n "${asked}" && "${owner}" == "${asked}" ]]
+}
+
+# require_own_config — Stop at a config nobody has named and somebody else has written
+require_own_config() {
+    if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]] || config_is_ours "${CONFIG_FILE}"; then return 0; fi
+    die "${CONFIG_FILE} was not written by root or by you, or others can change it. Nothing was changed. If it is the one you want, look into it and name it: ./install.sh --install --config ${CONFIG_FILE}"
+}
+
 # config_load — Load configuration from file
 config_load() {
     local file="${1:-${CONFIG_FILE}}"

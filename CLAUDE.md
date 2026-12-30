@@ -321,6 +321,8 @@ set-e / pipefail / dialog-arity traps carried over from the Linux family that ST
   nothing is loaded. Plain text can still run later, so `_config_values_fit` checks the values: sizes are numbers (bash
   works out `a[$(…)]` in `[[ -gt ]]`), the rest has nothing a shell acts on, because it gets into the bsdinstall script
   and `chroot_sh`. A new numeric variable goes on its list, a new free-text one on the list of exceptions.
+- **The config of the fixed name in `/tmp` has to belong to root or to whoever ran `sudo` or `doas`** (`config_is_ours`, decided 30.12.2026)
+  and nobody else may write to it. One named with `--config` is always taken. After `su` nobody knows who asked: name the file.
 - **The script for bsdinstall is a new file in every run** and is deleted on exit; `BSDINSTALL_SCRIPT=<path>` keeps it.
 - **The exit trap takes down only what this process has mounted** (`_TARGET_MOUNTED`): it used to run
   `zpool export zroot` even after `--help`, next to an installation in progress.
