@@ -86,7 +86,7 @@ preset_import() {
     done
 
     # Load preset (only non-hardware values)
-    config_load "${file}"
+    config_load "${file}" || return 1
 
     # Restore hardware values (re-detected values take priority)
     for hw_var in "${PRESET_HW_VARS[@]}"; do
@@ -111,21 +111,10 @@ preset_compare() {
     local safe_file
     safe_file=$(mktemp "${TMPDIR:-/tmp}/void-preset-cmp.XXXXXX")
 
-    # Filter to known vars only (same logic as config_load)
-    local line var_name
-    while IFS= read -r line; do
-        [[ "${line}" =~ ^[[:space:]]*# ]] && continue
-        [[ -z "${line}" || "${line}" =~ ^[[:space:]]*$ ]] && continue
-        [[ "${line}" =~ ^#! ]] && continue
-        var_name="${line%%=*}"
-        var_name="${var_name%%[[:space:]]*}"
-        local found=0
-        local known_var
-        for known_var in "${CONFIG_VARS[@]}"; do
-            [[ "${var_name}" == "${known_var}" ]] && { found=1; break; }
-        done
-        [[ ${found} -eq 1 ]] && echo "${line}" >> "${safe_file}"
-    done < "${file}"
+    if ! _config_plain_lines "${file}" > "${safe_file}"; then
+        rm -f "${safe_file}"
+        return 1
+    fi
 
     # Source to get unquoted values, then compare
     local var

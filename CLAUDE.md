@@ -62,7 +62,7 @@ lib/                    — Library modules (SOURCED, never executed)
 │                         (msgbox/yesno/menu/radiolist/checklist/inputbox/passwordbox/
 │                         infobox/textbox/gauge); register_wizard_screens + run_wizard;
 │                         bundled gum extraction; dialogrc theme
-├── config.sh           — config_save/load/dump/diff (${VAR@Q} quoting, umask 077),
+├── config.sh           — config_save/load/dump/diff (${VAR@Q} quoting, new 0600 file),
 │                         validate_config() pre-install safety gate
 ├── hardware.sh         — detect_all_hardware: CPU (sysctl hw.model/ncpu/physmem-BYTES),
 │                         GPU (pciconf -lv, BOTH vendor=/device= and chip= formats; hybrid),
@@ -126,7 +126,7 @@ docs/                   — DESIGN.md (the research brief / spec) + HANDOFF.md (
                           live checklist) + DAILY-DRIVER-AUDIT.md (laptop candidate verdicts)
 presets/                — example.conf
 tests/                  — Standalone tests (test_config / test_hardware / test_checkpoint /
-                          test_validate / test_bsdinstall / test_loader_conf / test_devfs_rules /
+                          test_validate / test_bsdinstall / test_config_values / test_teardown / test_loader_conf / test_devfs_rules /
                           test_pkg_branch;
                           shellcheck.sh); live-hw-check.sh
                           (POSIX sh — runs on the bare live medium, do NOT introduce bashisms)
@@ -314,8 +314,16 @@ set-e / pipefail / dialog-arity traps carried over from the Linux family that ST
 - **Cancel == TUI_BACK** — a dialog cancel is not an abort; return codes drive `run_wizard`.
 - **Passwords/hashes never in argv** (visible in `ps`) — `generate_password_hash` uses
   `openssl passwd -6 -stdin`; the setup script pipes the hash into `pw … -H 0` via stdin.
-- **`config_save` uses `${VAR@Q}`** (bash 4.4+) and `umask 077` (the file holds hashes);
-  `config_load` sources a filtered temp file (only known CONFIG_VARS) — no injection from config.
+- **`config_save` uses `${VAR@Q}`** (bash 4.4+) and puts a new 0600 file (mktemp) in place of the old one: it holds
+  hashes, and a file already there keeps its owner.
+- **A config or a preset is data, never code.** `--install` without `--config` reads a fixed name from `/tmp`, where
+  anybody can put a file. `_config_plain_lines` passes only known names with plain text as the value; one other line and
+  nothing is loaded. Plain text can still run later, so `_config_values_fit` checks the values: sizes are numbers (bash
+  works out `a[$(…)]` in `[[ -gt ]]`), the rest has nothing a shell acts on, because it gets into the bsdinstall script
+  and `chroot_sh`. A new numeric variable goes on its list, a new free-text one on the list of exceptions.
+- **The script for bsdinstall is a new file in every run** and is deleted on exit; `BSDINSTALL_SCRIPT=<path>` keeps it.
+- **The exit trap takes down only what this process has mounted** (`_TARGET_MOUNTED`): it used to run
+  `zpool export zroot` even after `--help`, next to an installation in progress.
 - **Never `eval` external data** (`blkid`/`gpart`/`pciconf` output, config lines) — parse with
   `read`/`case`/`declare`. A crafted partition label can carry code.
 - **stderr redirect vs dialog UI** — when stderr is redirected to the log, `dialog` is invisible;
@@ -345,6 +353,8 @@ set-e / pipefail / dialog-arity traps carried over from the Linux family that ST
 
 ```bash
 bash tests/test_config.sh        # Config save/load round-trip
+bash tests/test_config_values.sh # a config is read, never run
+bash tests/test_teardown.sh      # whose pool is exported at the end, the script for bsdinstall
 bash tests/test_hardware.sh      # Hardware detection / parsing
 bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
 bash tests/test_validate.sh      # validate_config() pre-install safety gate

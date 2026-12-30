@@ -9,28 +9,98 @@ config_save() {
     dir="$(dirname "${file}")"
     mkdir -p "${dir}"
 
-    # Restrict permissions — file contains password hashes
-    (
-        umask 077
-        {
-            echo "#!/usr/bin/env bash"
-            echo "# Void TUI Installer configuration"
-            echo "# Generated: $(date -Iseconds)"
-            echo "# Version: ${INSTALLER_VERSION}"
-            echo ""
+    # A new file put in place of the old one. The old one may be somebody else's: it
+    # would keep its owner, who could read the password hashes and change the rest.
+    # mktemp makes it 0600.
+    local new
+    new=$(mktemp "${file}.XXXXXX") || return 1
+    {
+        echo "#!/usr/bin/env bash"
+        echo "# FreeBSD TUI Installer configuration"
+        echo "# Generated: $(date -Iseconds)"
+        echo "# Version: ${INSTALLER_VERSION}"
+        echo ""
 
-            local var
-            for var in "${CONFIG_VARS[@]}"; do
-                if [[ -n "${!var+x}" ]]; then
-                    # Use ${VAR@Q} for safe quoting
-                    echo "${var}=${!var@Q}"
-                fi
-            done
-        } > "${file}"
-    )
+        local var
+        for var in "${CONFIG_VARS[@]}"; do
+            if [[ -n "${!var+x}" ]]; then
+                # Use ${VAR@Q} for safe quoting
+                echo "${var}=${!var@Q}"
+            fi
+        done
+    } > "${new}"
+    mv -f "${new}" "${file}"
 
     einfo "Configuration saved to ${file}"
 }
+
+# _config_plain_lines <file> — Its assignments to known variables, safe to source
+#
+# The file can be somebody else's preset and the installer runs as root, so the value
+# must be text and nothing else: what config_save writes ('…' and $'…'), "…" with
+# nothing to expand in it, or a plain word. Checking the name alone let
+# HOSTNAME="$(command)" through (void#40). Returns 1 when any line is not like that.
+#
+# Blank means space and tab here, not [[:space:]]: to bash a CR is part of the word, so
+# after it "#" starts no comment. Comments are not passed on at all.
+_config_plain_lines() {
+    local file="$1" line name bad=0 line_num=0
+    local q="'" value assignment
+    value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
+    assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        (( line_num++ )) || true
+        line="${line%$'\r'}"     # a file saved on Windows
+        if [[ "${line}" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+
+        name="${line#"${line%%[![:space:]]*}"}"
+        if [[ "${name}" =~ ^export[[:space:]]+(.*)$ ]]; then name="${BASH_REMATCH[1]}"; fi
+        name="${name%%[!A-Za-z0-9_]*}"
+        if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
+            ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+        elif [[ "${line}" =~ ${assignment} ]]; then
+            printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+        else
+            eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it in single quotes, without \$( ) and variables"
+            bad=1
+        fi
+    done < "${file}"
+    return "${bad}"
+}
+
+# _config_values_fit <plain lines> — Do the values stay text where they are used?
+#
+# Sizes are compared as numbers, and bash works those out, a command in an index
+# included. The rest is put into the script for bsdinstall and into commands for the
+# shell of the new system. So: digits, one plain word, or nothing a shell would act on.
+# Free text (names of people, systems and devices) only has to stay on its line.
+_config_values_fit() (
+    bad=0
+    # shellcheck disable=SC1090  # assignments of plain text only, and in a subshell
+    source "$1"
+    while IFS='=' read -r name _; do
+        value="${!name}"
+        case "${name}" in
+            SWAP_SIZE_MIB|ARC_MAX_BYTES)
+                if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
+                eerror "${name} has to be a number" ;;
+            *_PASSWORD_HASH)
+                if [[ "${value}" =~ ^[]A-Za-z0-9./\$=,\!*_[-]*$ ]]; then continue; fi
+                eerror "${name} has to be a password hash" ;;
+            USERNAME)
+                if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
+                eerror "${name} has to be one plain word" ;;
+            FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR|WIFI_VENDOR)
+                if [[ "${value}" != *[$'\n\r']* ]]; then continue; fi
+                eerror "${name} has to be a single line" ;;
+            *)  if [[ "${value}" != *[][\$\`\"\\\'\;\&\|\<\>\(\)\{\}*?#[:cntrl:]]* ]]; then continue; fi
+                eerror "${name} must not contain quotes, brackets, control characters or any of \$ \` \\ ; & | < > * ? #" ;;
+        esac
+        bad=1
+    done < "$1"
+    exit "${bad}"
+)
 
 # config_load — Load configuration from file
 config_load() {
@@ -41,41 +111,15 @@ config_load() {
         return 1
     fi
 
-    # Build a filtered file with only known CONFIG_VARS assignments
+    # Only what has passed the check is sourced, and nothing of the file is taken when
+    # a single line has not: half a configuration is worse than none.
     local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX")
-
-    local line_num=0
-    while IFS= read -r line; do
-        (( line_num++ )) || true
-        # Pass through comments and empty lines
-        if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]] || [[ "${line}" =~ ^#! ]]; then
-            echo "${line}" >> "${safe_file}"
-            continue
-        fi
-
-        # Must be a known variable assignment
-        local var_name
-        var_name="${line%%=*}"
-        var_name="${var_name%%[[:space:]]*}"
-
-        local found=0
-        local known_var
-        for known_var in "${CONFIG_VARS[@]}"; do
-            if [[ "${var_name}" == "${known_var}" ]]; then
-                found=1
-                break
-            fi
-        done
-
-        if [[ ${found} -eq 0 ]]; then
-            ewarn "Unknown variable at line ${line_num}: ${var_name} (skipping)"
-            continue
-        fi
-        echo "${line}" >> "${safe_file}"
-    done < "${file}"
-
-    # Source the filtered file (only known variables)
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/freebsd-config-safe.XXXXXX")
+    if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
+        rm -f "${safe_file}"
+        eerror "Nothing was loaded from ${file}"
+        return 1
+    fi
     # shellcheck disable=SC1090
     source "${safe_file}"
     rm -f "${safe_file}"

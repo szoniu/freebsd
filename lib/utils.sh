@@ -318,19 +318,22 @@ try_resume_from_disk() {
         return 0
     fi
     # Try importing each visible ZFS pool read-only and reading our saved config.
-    local pool cfg probe="/tmp/freebsd-installer-resume-probe"
+    local pool cfg probe
+    probe=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 2
     for pool in $(zpool import 2>/dev/null | awk '/^[[:space:]]*pool:/{print $2}'); do
-        mkdir -p "${probe}" 2>/dev/null || true
         if zpool import -fN -o readonly=on -R "${probe}" "${pool}" 2>/dev/null; then
             cfg="${probe}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")"
             if [[ -f "${cfg}" ]]; then
-                cp -f "${cfg}" "${CONFIG_FILE}" 2>/dev/null || true
+                # It carries password hashes: a new file, not one that is there already
+                rm -f "${CONFIG_FILE}"
+                ( umask 077; cp "${cfg}" "${CONFIG_FILE}" ) 2>/dev/null || true
                 RESUME_FOUND_PARTITION="${pool}"
             fi
             zpool export "${pool}" 2>/dev/null || true
-            [[ -f "${CONFIG_FILE}" ]] && return 0
+            if [[ -f "${CONFIG_FILE}" ]]; then rmdir "${probe}" 2>/dev/null || true; return 0; fi
         fi
     done
+    rmdir "${probe}" 2>/dev/null || true
     return 2
 }
 

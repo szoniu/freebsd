@@ -70,7 +70,10 @@ cleanup() {
     stty echo </dev/tty 2>/dev/null || true
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
-    if [[ "${_NO_TEARDOWN:-0}" != "1" ]]; then
+    remove_bsdinstall_script || true
+    # Only what this process has mounted: a second ./install.sh, even --help, would
+    # otherwise take the pool away from an installation that is still running.
+    if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
         chroot_teardown 2>/dev/null || true
     fi
     if [[ ${rc} -ne 0 ]]; then
