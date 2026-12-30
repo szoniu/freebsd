@@ -62,7 +62,7 @@ assert_eq "an unknown name is skipped, not run" "0 quiet before pl" "$(_loads "N
 
 echo "=== Text that would become a command later on ==="
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
-             "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
+             "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
              "EXTRA_PACKAGES='vim | sh'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" \
              "ARC_MAX_BYTES='a[\$(touch ${RAN})]'" "ZFS_POOL_NAME='x\";touch ${RAN};\"'" "PRIV_TOOL='doas;touch ${RAN}'"; do
@@ -85,6 +85,7 @@ ZFS_POOL_OPTS=-O compression=lz4 -O atime=off
 BOOT_TYPE=BIOS+UEFI
 KEYMAP=pl.kbd
 TARGET_DISK=nda0
+ESP_PARTITION=/dev/nda0p1
 LOCALE=en_US.UTF-8
 ARC_MAX_BYTES=4294967296
 WIFI_DEVICE_ID=14c3:0616
@@ -104,6 +105,13 @@ for _text in "it's" 'a"b' 'back\slash' $'a\ttab' $'\e[2J' 'żółć $HOME `x`' "
     assert_eq "round trip: ${_text@Q}" "${_text@Q}" "$( ( FULLNAME=""; config_load "${F}" >/dev/null 2>&1 || true; echo "${FULLNAME@Q}" ) )"
     assert_eq "…also in the C locale" "${_text@Q}" "$( ( export LC_ALL=C; FULLNAME=""; config_load "${F}" >/dev/null 2>&1 || true; unset LC_ALL; echo "${FULLNAME@Q}" ) )"
 done
+
+echo "=== What the wizard cannot save so that it loads again is said on the summary ==="
+# _summary <variable> <value> — what validate_config says about it
+_summary() { ( printf -v "$1" '%s' "$2"; DRY_RUN=1 validate_config 2>/dev/null || true ) | grep -- "- $1 " || true; }
+assert_eq "a value that would be refused later" "1" "$(_summary EXTRA_PACKAGES 'vim (x)' | grep -c 'must not contain' || true)"
+assert_eq "a size typed with a zero in front" "- SWAP_SIZE_MIB has to be a number" "$(_summary SWAP_SIZE_MIB 04096)"
+assert_eq "a good one is not mentioned" "" "$(_summary EXTRA_PACKAGES 'vim htop')"
 
 echo "=== The real way in: install.sh --install, the file waits at its fixed place ==="
 printf '%s\n' "TARGET_DISK='/dev/null'" "HOSTNAME=x\$(touch ${RAN})" > "${CONFIG_FILE}"; rm -f "${RAN}"
