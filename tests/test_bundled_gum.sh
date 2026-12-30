@@ -11,6 +11,7 @@ trap 'rm -rf "${T}"' EXIT
 
 export _FREEBSD_INSTALLER=1 T
 export LOG_FILE="${T}/test.log" SKIPPED_LOG="${T}/skipped.log" CONFIG_FILE="${T}/config.conf"
+export ZFS_POOL_NAME=zz-nonexistent-test
 export CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt" DRY_RUN=0 NON_INTERACTIVE=0
 unset GUM_BACKEND
 
@@ -63,6 +64,8 @@ command() {
     [[ "${found}" != "${SYSTEM_GUM}" ]] && echo "${found}"
 }
 DATA_DIR="${T}/data"
+# The exit trap would export a real pool (zroot by default) and unmount what is on it
+chroot_teardown() { echo done > "${CASE}/teardown"; }
 NOGUM
         echo "$2"
     } > "${dir}/installer.sh"
@@ -115,8 +118,8 @@ echo "=== Nothing is left, however the installer ends ==="
     assert_eq "…and no directory" "1 0" "$(_said int dirs) $(_left int)"
     # rm fails: the rest of the cleanup is still done, and the exit code stays
     assert_eq "the directory cannot be deleted: its exit code" "3" \
-        "$(_installer stuck 'chroot_teardown() { echo done > "${CASE}/rest"; }; init_dialog; rm() { return 1; }; exit 3')"
-    assert_eq "…and the rest is cleaned up" "done" "$(_said stuck rest)"
+        "$(_installer stuck 'init_dialog; rm() { return 1; }; exit 3')"
+    assert_eq "…and the rest is cleaned up" "done" "$(_said stuck teardown)"
     assert_eq "TERM: its exit code" "143" "$(_installer term "${USE}; kill -TERM \$\$; sleep 5")"
     assert_eq "…and no directory" "1 0" "$(_said term dirs) $(_left term)"
 }
