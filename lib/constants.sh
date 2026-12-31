@@ -122,7 +122,7 @@ readonly -a CONFIG_VARS=(
     # --- target / disk / filesystem ---
     TARGET_DISK             # nda0|nvd0|ada0|da0|... (NVMe-first probe, boot medium excluded)
     FS_PROFILE              # zfs | ufs
-    PARTITION_SCHEME        # auto | dual-boot | manual
+    PARTITION_SCHEME        # auto (the whole disk; anything else is refused)
     ZFS_POOL_NAME           # zroot
     ZFS_VDEV_TYPE           # stripe|mirror|raid10|raidz1..3
     ZFS_POOL_OPTS           # "-O compression=lz4 -O atime=off" (set explicitly)

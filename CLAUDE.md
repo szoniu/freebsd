@@ -332,6 +332,10 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 
 ## Known patterns and pitfalls
 
+- **Nothing is erased before `disk_refusal` and `_confirm_erase`** (`_phase_bsdinstall`, the only way to the wipe). The
+  reasons were found with the real bsdinstall 15.1: `zfsboot` formats `/dev/gpt/efiboot0`, which is the ESP of the OTHER
+  disk when that one has the label too. A reason goes when what is behind it is put right, not before. No `--force`.
+- **Compare a device with `kern.disks` (`_whole_disk`), do not cut the end off its name:** the medium of 15.1 is `da0s2a`.
 - **`bsddialog` is not a TUI backend here.** `check_dependencies` and `init_dialog` both ask `_find_dialog_backend`
   (`lib/dialog.sh`), which counts the bundled gum — on the install media it is the only usable one.
 - **Preset skip stops at `screen_user_config`** when anything in `ACCOUNT_VARS` (`lib/constants.sh`) is empty, then goes
@@ -409,6 +413,7 @@ bash tests/test_ufs_geli.sh      # Encrypted UFS: our partition step in the scri
 bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
+bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)

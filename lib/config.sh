@@ -262,9 +262,10 @@ validate_config() {
         errors+=("FS_PROFILE='${FS_PROFILE}' — must be zfs or ufs")
     fi
 
-    if [[ -n "${PARTITION_SCHEME:-}" ]] && \
-       [[ "${PARTITION_SCHEME}" != "auto" && "${PARTITION_SCHEME}" != "dual-boot" && "${PARTITION_SCHEME}" != "manual" ]]; then
-        errors+=("PARTITION_SCHEME='${PARTITION_SCHEME}' — must be auto, dual-boot, or manual")
+    # Nothing reads any other value: with dual-boot, which used to pass here, the whole disk
+    # was erased all the same
+    if [[ -n "${PARTITION_SCHEME:-}" && "${PARTITION_SCHEME}" != "auto" ]]; then
+        errors+=("PARTITION_SCHEME='${PARTITION_SCHEME}' — must be auto: this version erases the whole disk, with every system on it")
     fi
 
     # PKG_BRANCH lands INSIDE a heredoc in the generated setup script, which runs
@@ -353,20 +354,11 @@ validate_config() {
     # devices, so test -c (not -b). TARGET_DISK may be stored bare (nda0) or
     # fully-qualified (/dev/nda0); normalize before the existence test.
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
-        if [[ -n "${TARGET_DISK:-}" && "${PARTITION_SCHEME:-auto}" != "manual" ]]; then
+        if [[ -n "${TARGET_DISK:-}" ]]; then
             local target_dev="${TARGET_DISK}"
             [[ "${target_dev}" != /dev/* ]] && target_dev="/dev/${target_dev}"
             if [[ ! -c "${target_dev}" ]]; then
                 errors+=("TARGET_DISK='${TARGET_DISK}' — device ${target_dev} does not exist")
-            fi
-        fi
-
-        if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && "${ESP_REUSE:-no}" == "yes" ]] && \
-           [[ -n "${ESP_PARTITION:-}" ]]; then
-            local esp_dev="${ESP_PARTITION}"
-            [[ "${esp_dev}" != /dev/* ]] && esp_dev="/dev/${esp_dev}"
-            if [[ ! -c "${esp_dev}" ]]; then
-                errors+=("ESP_PARTITION='${ESP_PARTITION}' — device ${esp_dev} does not exist")
             fi
         fi
     fi
@@ -378,11 +370,6 @@ validate_config() {
     if [[ "${SWAP_TYPE:-}" == "partition" ]] && \
        { [[ -z "${SWAP_SIZE_MIB:-}" ]] || [[ ! "${SWAP_SIZE_MIB}" =~ ^[0-9]+$ ]] || (( SWAP_SIZE_MIB <= 0 )); }; then
         errors+=("SWAP_TYPE=partition requires SWAP_SIZE_MIB > 0")
-    fi
-
-    if [[ "${PARTITION_SCHEME:-}" == "dual-boot" ]] && \
-       [[ -z "${ESP_PARTITION:-}" ]]; then
-        errors+=("PARTITION_SCHEME=dual-boot requires ESP_PARTITION to be set")
     fi
 
     # --- Can it be read back? ---

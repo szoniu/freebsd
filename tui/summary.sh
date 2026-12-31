@@ -190,6 +190,8 @@ screen_summary() {
         return "${TUI_BACK}"
     fi
 
+    _ERASE_CONFIRMED="${TARGET_DISK}"      # not asked again before it is erased
+
     # --- Countdown --------------------------------------------------------
     # A last abortable pause (Ctrl+C) before the install phase begins. Feed a
     # percentage stream into dialog_gauge so it works across all backends.

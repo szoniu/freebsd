@@ -269,6 +269,7 @@ _phases() {
     (
         _KEEP_DISK="$1"; _reset; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/gpu"
         validate_config() { :; }; maybe_exec() { :; }; dialog_yesno() { echo QUESTION; return 1; }
+        disk_refusal() { :; }; disk_is_blank() { return 0; }      # tests/test_refusal.sh
         for f in preflight_checks bsdinstall_run gpu_install desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize; do eval "${f}() { echo ${f}; }"; done
         bsdinstall_mount_target() { echo mount; }; TARGET_DISK=da0
         screen_progress 2>/dev/null | paste -sd' ' -

@@ -25,7 +25,27 @@ _run_phase() {
 _phase_bsdinstall() {
     # The last line of defence: --resume goes on with what is on the disk
     if [[ "${_KEEP_DISK}" == "1" ]]; then die "--resume never partitions a disk, and the base system is not on ${TARGET_DISK}. Nothing was changed. To start over, run ./install.sh --install"; fi
+    if [[ "${DRY_RUN:-0}" != "1" ]]; then
+        local why; why=$(disk_refusal "${TARGET_DISK}")
+        if [[ -n "${why}" ]]; then die "${why} Nothing was changed."; fi
+        _confirm_erase
+    fi
     bsdinstall_run
+}
+
+# _confirm_erase — YES, typed for this disk in this run. --install has no wizard, and the
+# name in its file can belong to another disk by now.
+_ERASE_CONFIRMED=""      # the disk it was typed for; set by this process only
+_confirm_erase() {
+    local answer
+    if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] || disk_is_blank "${TARGET_DISK}"; then return 0; fi
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+        die "${TARGET_DISK} is not empty, and nobody is here to say that it may be erased. Nothing was changed. Run it without --non-interactive, or empty the disk yourself: gpart destroy -F ${TARGET_DISK}, then dd if=/dev/zero of=/dev/${TARGET_DISK} bs=1m count=1"
+    fi
+    answer=$(dialog_inputbox "Erase This Disk" \
+        "$(disk_description "${TARGET_DISK}")\n\nEverything on it will be lost.\n\nType YES (all caps) to erase it:" "") || answer=""
+    if [[ "${answer}" != "YES" ]]; then die "YES was not typed. Nothing was changed."; fi
+    _ERASE_CONFIRMED="${TARGET_DISK}"
 }
 
 # _phase_mount_target — re-mount the installed system + migrate checkpoints onto
