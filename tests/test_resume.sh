@@ -285,6 +285,14 @@ _state() { echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/var/db/pkg/local.
 assert_eq "not outside --resume" " damaged 2" "$(_state)"
 ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "settings and package database; its journal would undo that" 'sshd_enable="YES" good 1' "$(_state)"
+assert_eq "a file the phase that was cut off has left: gone, the package would keep an empty one" "gone" "$([[ -e "${T}/mnt/etc/new" ]] && echo there || echo gone)"
+echo "nameserver 1.1.1.1" > "${T}/mnt/etc/resolv.conf"; ( FS_PROFILE=ufs; mount() { :; }; save_state; echo "nameserver 9.9.9.9" > "${T}/mnt/etc/resolv.conf"; _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "the name servers are those of today" "nameserver 9.9.9.9" "$(cat "${T}/mnt/etc/resolv.conf")"
+mkdir "${T}/elsewhere"; echo keep > "${T}/elsewhere/file"; ln -s "${T}/elsewhere" "${T}/mnt/etc/link"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "a link is removed, not what it leads to" "keep no" "$(cat "${T}/elsewhere/file") $([[ -L "${T}/mnt/etc/link" ]] && echo yes || echo no)"
+assert_eq "no copy could be made: a warning, the phase is still done, and no older copy to go back to" "0 marked none" "$(
+    cp -a "${_kept}" "${T}/kept.bak"; ( FS_PROFILE=ufs CHECKPOINT_DIR="${_kept}/checkpoints"; mount() { :; }; tar() { return 1; }; checkpoint_set extras ) >/dev/null 2>&1; rc=$?
+    echo "${rc} $([[ -f "${_kept}/checkpoints/extras" ]] && echo marked) $([[ -e "${_kept}/state.tar" ]] && echo old || echo none)"; rm -rf "${_kept}"; mv "${T}/kept.bak" "${_kept}")"
 touch "${_kept}/checkpoints/finalize"; echo later > "${T}/mnt/etc/rc.conf"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "a system that is finished is not taken back" "later" "$(cat "${T}/mnt/etc/rc.conf")"
 assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"

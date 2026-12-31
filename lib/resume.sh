@@ -61,7 +61,12 @@ save_state() {
     local -a parts=()
     for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
     # The old one stays until the new one is whole. Password hashes: for root only.
-    ( umask 077; tar -C "${MOUNTPOINT}" -cf "${dir}/state.tar.new" "${parts[@]}" ) && mv -f "${dir}/state.tar.new" "${dir}/state.tar"
+    if ! ( umask 077; tar -C "${MOUNTPOINT}" --exclude etc/resolv.conf -cf "${dir}/state.tar.new" "${parts[@]}" ) ||
+       ! mv -f "${dir}/state.tar.new" "${dir}/state.tar"; then
+        # An older one would take back phases that are done
+        rm -f "${dir}/state.tar.new" "${dir}/state.tar"
+        ewarn "The state after this phase could not be kept (is the disk full?). It matters only if the power goes now."
+    fi
 }
 
 # restore_state — The other half, for --resume. Packages of the phase that was cut off are
@@ -71,6 +76,14 @@ restore_state() {
     if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || ! -s "${tar}" ]]; then return 0; fi
     # Every phase is done, and the system may have been in use since
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
+    # What the phase that was cut off has added. A file of settings that is there stays as
+    # it is when its package is installed again, also when it is empty.
+    local file
+    ( cd "${MOUNTPOINT}" && find etc usr/local/etc -xdev \( -type f -o -type l \) 2>/dev/null ) | sort > "${tar%.tar}.now" || true
+    tar -tf "${tar}" | sort | comm -13 - "${tar%.tar}.now" | while IFS= read -r file; do
+        if [[ "${file}" != "etc/resolv.conf" ]]; then rm -f "${MOUNTPOINT}/${file}"; fi
+    done
+    rm -f "${tar%.tar}.now"
     # Left by the damaged database, and it would be applied to the good one
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite-"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
