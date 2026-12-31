@@ -209,6 +209,9 @@ _emit_setup_script() {
     fi
     cat <<SETUP
 set -e
+# For the medium only (README): with them the new system would keep its packages in a
+# database nobody looks into
+unset PKG_DBDIR PKG_CACHEDIR TMPDIR
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
 
 # hostname + hosts

@@ -13,6 +13,8 @@ export _FREEBSD_INSTALLER=1 SCRIPT_DIR
 export LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${T}/no-data"
 export LOG_FILE="${T}/test.log" SKIPPED_LOG="${T}/skipped.log" CONFIG_FILE="${T}/config.conf"
 export CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt"
+# Of its own: the tests run side by side, and one of them looks for files left behind
+mkdir "${T}/tmp"; export TMPDIR="${T}/tmp"
 # The exit trap must not find a real pool
 export ZFS_POOL_NAME=zz-nonexistent-test
 : > "${LOG_FILE}"
@@ -119,7 +121,7 @@ printf '%s\n' "TARGET_DISK='/dev/null'" "HOSTNAME=x\$(touch ${RAN})" > "${CONFIG
 rc=0; out=$(bash "${SCRIPT_DIR}/install.sh" --install --dry-run --non-interactive 2>&1 < /dev/null) || rc=$?
 assert_eq "the installer stops, nothing is run" "stopped quiet" "$([[ ${rc} -ne 0 ]] && echo stopped || echo "went on") $([[ -e "${RAN}" ]] && echo RAN || echo quiet)"
 assert_eq "…and says which line and why" "yes" "$([[ "${out}" == *"Line 2 of ${CONFIG_FILE}: the value of HOSTNAME is not plain text"* ]] && echo yes || echo "no: ${out}")"
-assert_eq "…without leaving a copy" "0" "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name '*config-safe*' -newer "${CONFIG_FILE}" 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "…without leaving a copy" "0" "$(find "${TMPDIR}" -maxdepth 1 -name '*config-safe*' -newer "${CONFIG_FILE}" 2>/dev/null | wc -l | tr -d ' ')"
 
 echo "=== Whose file it is: the one of a fixed name in /tmp can be anybody's ==="
 # ls that gives the file to another user, as only root could

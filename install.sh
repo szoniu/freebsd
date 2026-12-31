@@ -89,6 +89,7 @@ cleanup() {
     # Only what this process has mounted: a second ./install.sh, even --help, would
     # otherwise take the pool away from an installation that is still running.
     if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
+        ( note_clean_stop ) 2>/dev/null || true
         chroot_teardown 2>/dev/null || true
     fi
     if [[ ${rc} -ne 0 ]]; then

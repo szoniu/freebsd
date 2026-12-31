@@ -58,7 +58,7 @@ zpool() {
         get)    echo "${*: -1}/ROOT/default" ;;
         list)   if [[ "$*" == "list -H -o name" ]]; then return 0; fi
                 local id; id=$(cut -d' ' -f2 "${T}/imported"); printf '%s\t12G\n\t/dev/%s\t12G\n' "${*: -1}" "$(awk -v i="${id}" '$1 == i { print $3 }' "${D}/pools")" ;;
-        export) : > "${T}/imported" ;;
+        export) if [[ "${*: -1}" == "$(cut -d' ' -f1 "${T}/imported")" ]]; then : > "${T}/imported"; else echo "EXPORTED ${*: -1}" >> "${T}/calls"; fi ;;
     esac
 }
 zfs() { echo "zfs $*" >> "${T}/calls"; local as id root; read -r as id root < "${T}/imported"; cp -a "${D}/${id}/." "${root}/"; }
@@ -87,7 +87,7 @@ _resume() {
         echo "keep=${_KEEP_DISK} disk=${TARGET_DISK:-} host=${HOSTNAME:-} done=$(command ls "${CHECKPOINT_DIR}" | paste -sd, -) pool=${RESUME_POOL_ID}"
     ) || sed -n 's/^\[ERROR\] //p' "${T}/out" | head -1
 }
-_writes() { grep -vE '^(zpool import$|zpool import -f -N -t -o readonly=on |zpool (get|list|export) |zpool export -f look_|zfs mount look_|mount -r -t ufs |umount -f |gpart show |mount -p$|mount$)' "${T}/calls" || true; }
+_writes() { grep -vE '^(zpool import$|zpool import -f -N -t -o readonly=on |zpool (get|list) |zpool export -f look_|zfs mount look_|mount -r -t ufs |umount -f '"${T}"'/tmp/|gpart show |mount -p$|mount$)' "${T}/calls" || true; }
 
 # ------------------------------------------------------------------------------
 echo "=== Found on a pool ==="
@@ -161,6 +161,8 @@ _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-
 assert_eq "a link in the place of the settings is not followed" "No interrupted installation" "$(_resume | cut -c1-27)"
 
 assert_eq "a pool that is imported, but not mounted here, is named" "yes" "$(_reset; _other_pools() { echo tank; }; [[ "$(_resume)" == *"zpool export tank"* ]] && echo yes || echo no)"
+_reset; _ufs vtbd0p5 -; _ufs da0p2 da0 "${STARTED}"
+assert_eq "the same for UFS that is mounted somewhere to look at it" "yes" "$(_probe_ufs() { return 1; }; mount() { if [[ "$*" == -p ]]; then printf '%s\n' "/dev/vtbd0p5 / ufs rw 1 1" "/dev/da0p2 /media ufs ro 0 0"; fi; }; [[ "$(_resume)" == *"mounted already"*"da0p2 at /media"* && "$(_resume)" != *vtbd0p5* ]] && echo yes || echo no)"
 assert_eq "the pool the medium itself runs from is not" "tank" "$(zpool() { printf '%s\n' zroot tank; }; mount() { echo "zroot/ROOT/default / zfs rw 0 0"; }; _other_pools)"
 
 echo "=== Two of them ==="
@@ -367,6 +369,24 @@ assert_eq "and the question says so before anybody answers" "2" "$(sed -n '/^   
 _reset; _ufs da0p2 da0 "${STARTED}"; echo new > "${D}/da0p2/entropy"; echo "1 2" > "${D}/da0p2/var/db/freebsd-installer/boot-seed"
 assert_eq "found out during the look at the disk" "1" "$( ( resume_interrupted >/dev/null 2>&1; echo "${RESUME_WAS_STARTED}" ) )"
 
+echo "=== Stopped by somebody, not by a power cut ==="
+# _stopped <how it ended: clean, killed, started, restoring> — what is left of a repair made in between
+_stopped() {
+    ( _reset; FS_PROFILE=ufs; mount() { :; }; umount() { :; }; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/root"; echo seed > "${T}/mnt/entropy"
+      echo base > "${T}/mnt/var/db/pkg/local.sqlite"; echo a=1 > "${T}/mnt/etc/rc.conf"; TARGET_DISK=da0; touch "${T}/cp" 2>/dev/null; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; save_progress_on_target
+      echo "base kde" > "${T}/mnt/var/db/pkg/local.sqlite"
+      case "$1" in restoring) _RESTORING=1 ;; esac
+      if [[ "$1" != killed ]]; then note_clean_stop; fi; _RESTORING=0
+      echo a=2 > "${T}/mnt/etc/rc.conf"; echo proxy > "${T}/mnt/etc/hosts"; if [[ "$1" == started ]]; then echo other > "${T}/mnt/entropy"; fi
+      _KEEP_DISK=1; restore_state; ) >/dev/null 2>&1
+    echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/etc/hosts" 2>/dev/null || echo -) $(cat "${T}/mnt/var/db/pkg/local.sqlite")$([[ -e "${_kept}/stopped" ]] && echo " still marked")"
+}
+assert_eq "everything was on the disk: a repair made by hand stays, and so do the packages" "a=2 proxy base kde" "$(_stopped clean)"
+assert_eq "killed or cut off: back to the last finished phase" "a=1 - base" "$(_stopped killed)"
+assert_eq "stopped, and then started: it may have been cut off in between" "a=1 - base" "$(_stopped started)"
+assert_eq "stopped while going back: that has to be done again" "a=1 - base" "$(_stopped restoring)"
+assert_eq "noted on the way out, before it is unmounted" "note_clean_stop chroot_teardown" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -oE 'note_clean_stop|chroot_teardown' | paste -sd' ' -)"
+
 echo "=== The settings on the disk are the only ones ==="
 assert_eq "replaced only once the new ones are written, and not at all for nothing" "ro:one+new two / one" "$(
     _reset; mkdir -p "${T}/mnt/etc" "${_kept}/checkpoints"; ( FS_PROFILE=ufs CHECKPOINT_DIR="${_kept}/checkpoints"; config_save() { echo "${WHAT}" > "$1"; }; save_state() { :; }
@@ -391,10 +411,18 @@ assert_eq "Esc is not a no: that would wipe the disk" "stops kept" "$(_again 128
 # _plain <key> — the plain question, for a terminal that gum cannot cope with
 _plain() {
     ( DIALOG_CMD=gum; gum() { return 1; }; _gum_drain_tty() { :; }; _gum_backtitle() { :; }; _gum_style_box() { :; }; stty() { :; }; _gum_time_ms() { echo 0; }
-      n=0; key="$1"; read() { n=$(( n + 1 )); if [[ ${n} -gt 1 ]]; then echo again; exit; fi; _key="${key}"; }
+      n=0; key="$1"; read() { if [[ "$*" == *-t* ]]; then return 1; fi; n=$(( n + 1 )); if [[ ${n} -gt 1 ]]; then echo again; exit; fi; _key="${key}"; }
       eval "$(declare -f dialog_yesno | sed 's|/dev/tty|/dev/null|g')"      # there may be no terminal here
       dialog_yesno T x 2>/dev/null; echo $? ) | tail -1
 }
+# _late <answer of the terminal behind the ESC> — it came late, then "y" was pressed
+_late() {
+    ( DIALOG_CMD=gum; gum() { return 1; }; _gum_drain_tty() { :; }; _gum_backtitle() { :; }; _gum_style_box() { :; }; stty() { :; }; _gum_time_ms() { echo 0; }
+      n=0; rest="$1"; read() { n=$(( n + 1 )); case "$*" in *-t*) local want="${1#-rsn}"; eval "${*: -1}=\${rest:0:\${want}}"; rest="${rest:${want}}"; return 0 ;; esac
+        if [[ ${n} -eq 1 ]]; then _key=$'\e'; elif [[ -n "${rest}" ]]; then _key="${rest:0:1}"; rest="${rest:1}"; else _key=y; fi; }
+      eval "$(declare -f dialog_yesno | sed 's|/dev/tty|/dev/null|g')"; dialog_yesno T x 2>/dev/null; echo $? ) | tail -1
+}
+assert_eq "what the terminal itself answers is not a key" "0 0" "$(_late '[3;1R') $(_late $']11;rgb:ffff/ffff/ffff\e\\')"
 assert_eq "the plain question: yes, no, Esc; for Enter alone it asks again" "0 1 128 again" "$(_plain y) $(_plain n) $(_plain $'\e') $(_plain "")"
 
 echo "=== A dry run is not progress ==="
@@ -417,6 +445,9 @@ _strangers() {
       _run_phase() { if [[ "$1" == bsdinstall ]]; then [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skipped || echo "not skipped"; fi; }; screen_progress 2>/dev/null )
 }
 assert_eq "ours; writable for all; of somebody else" "asked skipped / not skipped / not skipped" "$(_strangers 700) / $(_strangers 777) / $(_strangers 700 4242)"
+
+assert_eq "whatever the umask of root is: a directory of our own is ours" "yes yes" "$( ( umask 000; _reset; checkpoint_set gpu >/dev/null 2>&1; is_own_dir "${CHECKPOINT_DIR}" && echo -n "yes "
+    _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; resume_interrupted >/dev/null 2>&1; is_own_dir "${CHECKPOINT_DIR}" && echo yes ) )"
 
 echo "=== What stays behind ==="
 assert_eq "on UFS the hashes are gone for good only once that is written" "ro rw" "$(_reset; mkdir -p "${T}/mnt/var/db/freebsd-installer"; : > "${T}/order"; FS_PROFILE=ufs; mount() { echo "$3" >> "${T}/order"; }; sync() { :; }; forget_progress_on_target; paste -sd' ' "${T}/order")"

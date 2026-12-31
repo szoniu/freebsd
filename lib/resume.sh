@@ -14,6 +14,7 @@ _RESUME_COPY=""           # private directory with the settings and checkpoints 
 _PROBE_DIR="" _PROBE_POOL=""   # what is mounted for a look right now
 RESUME_POOL_ID=""         # two disks can both have a pool called zroot
 RESUME_ROOT_PART=""       # and one disk two partitions with UFS
+_RESTORING=0              # half way back to the last finished phase
 RESUME_WAS_STARTED=0      # the system on the disk has been started since the installer stopped
 
 readonly _PROGRESS_CONFIG="freebsd-installer.conf"
@@ -121,7 +122,14 @@ restore_state() {
     if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" ]]; then return 0; fi
     # Every phase is done, and the system may have been in use since
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
-    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file lists
+    if [[ -f "${dir}/stopped" ]]; then
+        rm -f "${dir}/stopped"
+        if ! _was_started "${MOUNTPOINT}"; then
+            einfo "It was stopped, not cut off: settings and packages stay as they are"
+            return 0
+        fi
+    fi
     if ! compgen -G "${dir}/state-*.tar" >/dev/null; then return 0; fi
     # Somebody has used it: what they have set up is not ours to throw away
     if _was_started "${MOUNTPOINT}"; then
@@ -131,30 +139,45 @@ restore_state() {
         ewarn "This system has been started since the installation stopped. Its settings go back to where it stopped, those of today are in ${aside} there."
     fi
     # What is in it is listed before anything is deleted for not being in it
-    if ! tar=$(_state_file) || ! tar -tf "${tar}" > "${dir}/then"; then
-        rm -f "${dir}/then"
+    lists=$(mktemp -d "${_RESUME_COPY:-${TMPDIR:-/tmp}}/lists.XXXXXX")
+    if ! tar=$(_state_file) || ! tar -tf "${tar}" > "${lists}/then"; then
+        rm -rf "${lists}"
         ewarn "The copy of the state after the last finished phase is damaged. Going on with what is there."
         return 0
     fi
+    _RESTORING=1
     # What the phase that was cut off has added. A file of settings that is there stays as
     # it is when its package is installed again, also when it is empty.
     # Only what is in there by itself: not through a link, and no line that a name with a
     # line feed in it has made
-    : > "${dir}/now"
+    : > "${lists}/now"
     for file in etc usr/local/etc; do
         if _no_link_on_the_way "${file}"; then
-            ( cd "${MOUNTPOINT}" && find "${file}" -xdev \( -type f -o -type l \) 2>/dev/null ) | grep -E "^${file}/" | grep -vE '/\.\.(/|$)' >> "${dir}/now" || true
+            ( cd "${MOUNTPOINT}" && find "${file}" -xdev \( -type f -o -type l \) 2>/dev/null ) | grep -E "^${file}/" | grep -vE '/\.\.(/|$)' >> "${lists}/now" || true
         fi
     done
-    LC_ALL=C sort -o "${dir}/then" "${dir}/then"
-    LC_ALL=C sort "${dir}/now" | LC_ALL=C comm -13 "${dir}/then" - | while IFS= read -r file; do
-        if [[ "${file}" != "etc/resolv.conf" ]]; then rm -f "${MOUNTPOINT}/${file}" || ewarn "Left as it is: /${file}"; fi
+    LC_ALL=C sort -o "${lists}/then" "${lists}/then"
+    LC_ALL=C sort "${lists}/now" | LC_ALL=C comm -13 "${lists}/then" - | while IFS= read -r file; do
+        if [[ "${file}" == "etc/resolv.conf" ]]; then continue; fi
+        if rm -f "${MOUNTPOINT}/${file}"; then elog "Removed, the phase that was cut off had added it: /${file}"; else ewarn "Left as it is: /${file}"; fi
     done
-    rm -f "${dir}/then" "${dir}/now"
+    rm -rf "${lists}"
     # The journal left by the damaged database would be applied to the good one. And when
     # there was no database yet, none is what there has to be.
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
+    _RESTORING=0
+}
+
+# note_clean_stop — For the exit trap: ended by somebody or by an error, and everything is on
+# the disk. There is nothing to go back for then, and a repair made by hand in the new system
+# before --resume would be lost.
+note_clean_stop() {
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}"
+    if [[ "${DRY_RUN:-0}" == "1" || "${_RESTORING}" == "1" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
+    make_it_last
+    : > "${dir}/stopped"
+    make_it_last
 }
 
 # _no_link_on_the_way <path in the new system>
@@ -277,7 +300,7 @@ closed_containers() {
 _keep_copy() {
     local from="$1${RESUME_DIR_ON_TARGET}" cp
     _RESUME_COPY=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 1
-    mkdir -p "${_RESUME_COPY}/checkpoints"
+    mkdir -m 700 "${_RESUME_COPY}/checkpoints"      # is_own_dir, whatever the umask
     ( umask 077; cp "${from}/${_PROGRESS_CONFIG}" "${_RESUME_COPY}/${_PROGRESS_CONFIG}" ) || return 1
     for cp in "${CHECKPOINTS[@]}"; do      # their names say it all
         if [[ -f "${from}/checkpoints/${cp}" && ! -L "${from}/checkpoints/${cp}" ]]; then : > "${_RESUME_COPY}/checkpoints/${cp}"; fi
@@ -301,6 +324,14 @@ is_own_dir() {
 }
 
 # --- --resume -----------------------------------------------------------------
+
+# _mounted_ufs — "da0p2 at /media": looking into it would need another mount
+_mounted_ufs() {
+    local part
+    for part in $(_parts_of_type freebsd-ufs); do
+        mount -p | awk -v p="/dev/${part}" '$1 == p && $2 != "/" { print substr(p, 6) " at " $2 }' || true
+    done
+}
 
 # _used_by <mount point> — "pkg (4711)": programs that have something open there
 _used_by() { fstat -f "$1" 2>/dev/null | awk 'NR > 1 && !seen[$3]++ { print $2 " (" $3 ")" }' | paste -sd, - || true; }
@@ -370,7 +401,7 @@ _look_closer() {
 # resume_interrupted — Everything --resume needs before the phases go on. Dies with the
 # reason when there is nothing to go on with; nothing is changed until it returns.
 resume_interrupted() {
-    local entry kind what disk name closed pools
+    local entry kind what disk name closed pools mounted
     find_interrupted
 
     if [[ ${#FOUND[@]} -eq 0 ]]; then
@@ -381,6 +412,10 @@ resume_interrupted() {
         pools=$(_other_pools | paste -sd' ' -)
         if [[ -n "${pools}" ]]; then
             die "No interrupted installation was found, but a pool that is imported already is not looked into: ${pools}. Nothing was changed. If it is that one: zpool export ${pools%% *}, and run --resume again."
+        fi
+        mounted=$(_mounted_ufs | paste -sd, -)
+        if [[ -n "${mounted}" ]]; then
+            die "No interrupted installation was found, but these partitions are mounted already and were not looked into: ${mounted}. Nothing was changed. If it is one of them: unmount it, and run --resume again."
         fi
         die "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh"
     fi

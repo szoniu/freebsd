@@ -227,7 +227,7 @@ checkpoint_set() {
         on_target=1
         save_state
     fi
-    mkdir -p "${CHECKPOINT_DIR}"
+    ( umask 077; mkdir -p "${CHECKPOINT_DIR}" )      # or is_own_dir would refuse it
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else

@@ -234,7 +234,7 @@ dialog_msgbox() {
             if [[ "${_key}" == $'\e' ]]; then
                 # Check if more bytes follow (= escape sequence, not standalone ESC)
                 local _seq=""
-                read -rsn20 -t 0.05 _seq </dev/tty 2>/dev/null || true
+                read -rsn99 -t 0.05 _seq </dev/tty 2>/dev/null || true
                 if [[ -z "${_seq}" ]]; then
                     # Standalone ESC — user pressed ESC
                     return 1
@@ -280,7 +280,7 @@ dialog_yesno() {
             # All retries exhausted by phantom ESC — fallback to plain prompt
             _gum_drain_tty
             stty echo </dev/tty 2>/dev/null || true
-            local _key=""
+            local _key="" _seq
             while true; do
                 printf '  [Y]es / [N]o: ' >/dev/tty
                 read -rsn1 _key </dev/tty || { stty -echo </dev/tty 2>/dev/null || true; return 128; }
@@ -289,7 +289,9 @@ dialog_yesno() {
                     [Yy]) stty -echo </dev/tty 2>/dev/null || true; return 0 ;;
                     [Nn]) stty -echo </dev/tty 2>/dev/null || true; return 1 ;;
                     # As in the window. Enter alone is no answer: there "no" can mean wiping
-                    $'\e') stty -echo </dev/tty 2>/dev/null || true; return 128 ;;
+                    # More behind it: an answer of the terminal that came late, not the key
+                    $'\e') _seq=""; read -rsn99 -t 0.05 _seq </dev/tty 2>/dev/null || true
+                           if [[ -z "${_seq}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 128; fi ;;
                 esac
             done
         fi

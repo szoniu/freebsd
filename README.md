@@ -155,7 +155,7 @@ git clone https://github.com/szoniu/freebsd.git /tmp/installer
 Pułapki:
 
 - **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`**, jeśli nie skopiujesz go z powrotem — krok 1 to robi. Gdy DNS padnie później, po prostu dodaj linię nameserver ponownie.
-- **`/var` na live media to ciasny tmpfs**, a `pkg` domyślnie pisze tam katalog repo (`/var/db/pkg`) i cache (`/var/cache/pkg`). Duży katalog binarnego repo (zwł. 15.x) go przepełnia → `pkg: ... database or disk is full`. Krok 3 przekierowuje `PKG_DBDIR`/`PKG_CACHEDIR` na większy tmpfs (`/usr/local`). Te zmienne dotyczą TYLKO bootstrapu live — instalator odcina je w chroocie (`chroot_pkg` robi `env -u PKG_DBDIR -u PKG_CACHEDIR`), więc baza pakietów targetu zawsze ląduje w jego `/var/db/pkg`.
+- **`/var` na live media to ciasny tmpfs**, a `pkg` domyślnie pisze tam katalog repo (`/var/db/pkg`) i cache (`/var/cache/pkg`). Duży katalog binarnego repo (zwł. 15.x) go przepełnia → `pkg: ... database or disk is full`. Krok 3 przekierowuje `PKG_DBDIR`/`PKG_CACHEDIR` na większy tmpfs (`/usr/local`). Te zmienne dotyczą TYLKO bootstrapu live — instalator odcina je w nowym systemie (`chroot_pkg` i skrypt dla `bsdinstall`), więc baza pakietów targetu zawsze ląduje w jego `/var/db/pkg`.
 - `bash`/`gum`/`git` lądują w **`/usr/local/bin`**, nie `/bin` — dlatego każdy skrypt ma shebang `#!/usr/bin/env bash`. Plików `lib/*.sh` nie uruchamiaj wprost; są *source'owane*.
 - Konsola vt(4) renderuje 16 kolorów; `gum` degraduje się łagodnie, ale wymaga **locale UTF-8** (krok 4).
 - **Repo pkg zablokowane, ale GitHub działa?** Statyczna binarka `gum` dla FreeBSD/amd64 jest bundlowana w `data/gum.tar.gz` (asset `gum_0.17.0_Freebsd_x86_64.tar.gz`, uwaga na kapitalizowane `Freebsd`); instalator wypakowuje ją sam, więc twardo potrzebujesz tylko `bash` + `git`.
@@ -297,7 +297,8 @@ Instalator rozwijany jest na realnym sprzęcie bootowanym z live memstick. Pętl
 1. **Boot** targetu z live media i bootstrap jak wyżej (`git clone … && bash install.sh`).
 2. **Fix na `main`** (na maszynie dev), push.
 3. Na targecie **`git pull`** w sklonowanym repo i **re-run** — bez przenagrywania pendrive'a.
-4. Przy przerwanej instalacji (panic, zerwane SSH, zasilanie) **`bash install.sh --resume`** szuka jej na dyskach (pule ZFS i partycje UFS, tylko do odczytu) i wznawia od ostatniej ukończonej fazy, także po restarcie. Nigdy nie partycjonuje: gdy nie ma czego wznawiać, mówi dlaczego i kończy. Zaszyfrowaną partycję (GELI) najpierw otwórz: `geli attach <partycja>`.
+4. Po zerwanym SSH najpierw `tmux attach`: instalator mógł działać dalej, a `--resume` obok niego odmówi. Przy przerwanej instalacji (panic, zerwane SSH, zasilanie) **`bash install.sh --resume`** szuka jej na dyskach (pule ZFS i partycje UFS, tylko do odczytu) i wznawia od ostatniej ukończonej fazy, także po restarcie. Nigdy nie partycjonuje: gdy nie ma czego wznawiać, mówi dlaczego i kończy. Zaszyfrowaną partycję (GELI) najpierw otwórz: `geli attach <partycja>`. Po odciętym prądzie ustawienia i lista pakietów wracają do stanu po ostatniej ukończonej fazie; po zwykłym przerwaniu (Ctrl+C, błąd) zostają, razem z tym, co poprawisz ręcznie.
+   Na systemie zainstalowanym przed 31.12.2026 usuń `/var/db/freebsd-installer`: tamte wersje zostawiały w nim plik ustawień z hashami haseł.
 
 Pomoce przy teście:
 
