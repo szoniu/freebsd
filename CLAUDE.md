@@ -128,7 +128,7 @@ docs/                   — DESIGN.md (the research brief / spec) + HANDOFF.md (
                           live checklist) + DAILY-DRIVER-AUDIT.md (laptop candidate verdicts)
 presets/                — example.conf
 tests/                  — Standalone tests (test_config / test_hardware / test_checkpoint /
-                          test_validate / test_bsdinstall / test_config_values / test_teardown / test_resume / test_loader_conf / test_devfs_rules /
+                          test_validate / test_bsdinstall / test_config_values / test_teardown / test_resume / test_pool_name / test_loader_conf / test_devfs_rules /
                           test_pkg_branch;
                           shellcheck.sh); live-hw-check.sh
                           (POSIX sh — runs on the bare live medium, do NOT introduce bashisms)
@@ -245,6 +245,9 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   may say so (`_WHOLE`): a `--resume` stopped before it went back would call the damage of the run before it whole.
 - **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
   `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
+- **A name of a pool says nothing about whose it is.** `free_pool_name` takes `zroot2` when another disk has a `zroot`
+  (bsdinstall stops at a question otherwise), after the disk is erased: the other half of a mirror keeps the name. Before
+  that only the pools with a device on it are exported: by name it would take one from another disk by force. The name used is noted in `base-system` next to the checkpoints.
 - **A pool is imported by its number, read from the label on `TARGET_DISK`** (`zdb -l`), also without `--resume`: another
   disk can have a `zroot`, and that there is only one of them does not say whose it is.
 - **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.
@@ -395,6 +398,7 @@ bash tests/test_teardown.sh      # whose pool is exported at the end, the script
 bash tests/test_hardware.sh      # Hardware detection / parsing
 bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
 bash tests/test_resume.sh        # --resume after a restart: which disk, read-only, never partitions
+bash tests/test_pool_name.sh     # Next to another FreeBSD: a free pool name, only our own disk is let go
 bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left

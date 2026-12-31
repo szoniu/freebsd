@@ -43,7 +43,10 @@ screen_summary() {
     summary+="Partitioning: ${PARTITION_SCHEME:-auto} (whole-disk wipe)\n"
     summary+="Boot mode:    ${BOOT_TYPE:-auto}\n"
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
-        summary+="Filesystem:   ZFS (pool ${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT:-zroot}}, ${ZFS_VDEV_TYPE:-stripe} vdev)\n"
+        local wanted="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT:-zroot}}" pool
+        pool=$(pool_name_expected "${wanted}")
+        summary+="Filesystem:   ZFS (pool ${pool}, ${ZFS_VDEV_TYPE:-stripe} vdev)\n"
+        if [[ "${pool}" != "${wanted}" ]]; then summary+="              ${wanted} is the name of a pool on another disk\n"; fi
         summary+="Boot envs:    bectl (snapshots + rollback)\n"
     else
         summary+="Filesystem:   UFS (soft-updates+journal, no bectl)\n"
