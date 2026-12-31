@@ -44,7 +44,7 @@ Na targecie po `git clone`/`git pull` zawsze świeży kod:
 ```
 cd /tmp/installer && git pull && exec /usr/local/bin/bash install.sh --resume
 ```
-- `--resume` wznawia od ostatniego checkpointu (w sesji: /tmp; cross-reboot: config na targecie w `/var/db/freebsd-installer/`).
+- `--resume` wznawia od ostatniego checkpointu, w sesji i po restarcie: postęp leży na nowym systemie w `/var/db/freebsd-installer/` od pierwszego zamontowania, a po ukończeniu znika. Awaria przed nim (preflight, `bsdinstall`) = `--install` od nowa.
 - Log do wysłania mi: `/tmp/freebsd-installer.log`. Generowany skrypt bsdinstall: nowy plik `/tmp/freebsd-installer-install.XXXXXX` w każdym przebiegu, kasowany na końcu; żeby go zostawić, uruchom z `BSDINSTALL_SCRIPT=/root/install.cfg` (0600, **zawiera hashe — NIE wklejaj publicznie**).
 - Suchy przebieg bez niszczenia dysku: `./install.sh --configure --dry-run` (sam wizard + podgląd generowanego skryptu).
 

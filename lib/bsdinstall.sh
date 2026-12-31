@@ -209,6 +209,9 @@ _emit_setup_script() {
     fi
     cat <<SETUP
 set -e
+# For the medium only (README): with them the new system would keep its packages in a
+# database nobody looks into
+unset PKG_DBDIR PKG_CACHEDIR TMPDIR
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
 
 # hostname + hosts
@@ -329,6 +332,25 @@ bsdinstall_run() {
     fi
     try "Running bsdinstall (base system + bootloader + users)" \
         bsdinstall script "${BSDINSTALL_SCRIPT}"
+    # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
+    # never run, and the file has the password hashes in it
+    remove_bsdinstall_script
+}
+
+# _mounted_at <directory> — Is anything mounted there?
+_mounted_at() { [[ -n "$(_source_of "$1")" ]]; }
+# _source_of <directory> — What is mounted there: a dataset or a device
+_source_of() { mount -p | awk -v d="$1" '$2 == d { s = $1 } END { print s }'; }
+
+# _target_is_free_or <pattern> — Nothing but the target may be mounted at the mount point:
+# everything after this writes there
+_target_is_free_or() {
+    local source
+    source=$(_source_of "${MOUNTPOINT}")
+    # shellcheck disable=SC2053  # a pattern
+    if [[ -n "${source}" && "${source}" != $1 ]]; then
+        die "${source} is mounted at ${MOUNTPOINT}, and it is not the new system. Unmount it and run the installer again. Nothing was changed."
+    fi
 }
 
 # bsdinstall_mount_target — re-import/re-mount the freshly installed system at
@@ -339,15 +361,27 @@ bsdinstall_mount_target() {
         einfo "[DRY-RUN] would mount target at ${MOUNTPOINT}"
         return 0
     fi
-    _TARGET_MOUNTED=1
     mkdir -p "${MOUNTPOINT}"
     if [[ "${FS_PROFILE}" == "zfs" ]]; then
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
-        if ! zpool list "${pool}" >/dev/null 2>&1; then
+        _target_is_free_or "${pool}/*"
+        # By its number: another disk can have a "zroot" too
+        local id="${RESUME_POOL_ID}"
+        if [[ -z "${id}" ]]; then
+            id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${pool}") || die "There is no pool ${pool} on ${TARGET_DISK}: the base system is not there. Nothing was changed."
+        fi
+        if zpool list "${pool}" >/dev/null 2>&1; then
+            if [[ "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${id}" ]]; then
+                die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
+            fi
+            _TARGET_MOUNTED=1
+        else
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
-            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${pool}"
+            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${id}"
+            # Only now: on the way out whatever is ours gets exported, by its name
+            _TARGET_MOUNTED=1
         fi
         # The root filesystem lives in the ACTIVE boot environment (e.g.
         # ${pool}/ROOT/default), which has canmount=noauto — neither `zpool
@@ -366,21 +400,31 @@ bsdinstall_mount_target() {
         # Best-effort — chroot_teardown unmounts /boot/efi for both profiles.
         local zfs_esp_part
         zfs_esp_part="$(_resolve_part_by_type efi)"
-        if [[ -n "${zfs_esp_part}" ]]; then
+        if [[ -n "${zfs_esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then
             mkdir -p "${MOUNTPOINT}/boot/efi"
             mount -t msdosfs "/dev/${zfs_esp_part}" "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
         fi
     else
         local root_part esp_part
-        root_part="$(_resolve_part_by_type freebsd-ufs)"
-        [[ -n "${root_part}" ]] && try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+        root_part="${RESUME_ROOT_PART:-$(_resolve_part_by_type freebsd-ufs)}"      # there can be two
+        _target_is_free_or "/dev/${root_part:-none}"
+        _TARGET_MOUNTED=1
+        if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
+            # After a power cut it is not clean, and would not be mounted for writing. -f,
+            # because going by its journal alone left files longer than their data
+            if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -f -y "/dev/${root_part}"; fi
+            try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+        elif [[ "${_KEEP_DISK}" == "1" ]]; then
+            # Killed in the middle of make_it_last it stayed read-only
+            try "Mounting the new system for writing" mount -u -o rw "${MOUNTPOINT}"
+        fi
         esp_part="$(_resolve_part_by_type efi)"
-        if [[ -n "${esp_part}" ]]; then
+        if [[ -n "${esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then
             mkdir -p "${MOUNTPOINT}/boot/efi"
             mount -t msdosfs "/dev/${esp_part}" "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
         fi
     fi
     # devfs + DNS for chrooted pkg
-    mount -t devfs devfs "${MOUNTPOINT}/dev" 2>/dev/null || true
+    if ! _mounted_at "${MOUNTPOINT}/dev"; then mount -t devfs devfs "${MOUNTPOINT}/dev" 2>/dev/null || true; fi
     cp -f /etc/resolv.conf "${MOUNTPOINT}/etc/resolv.conf" 2>/dev/null || true
 }

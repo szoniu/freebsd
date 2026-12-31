@@ -220,12 +220,20 @@ has_network() {
 checkpoint_set() {
     local name="$1"
     local meta="${2:-}"
-    mkdir -p "${CHECKPOINT_DIR}"
+    # On the new system: what the phase has done has to be on the disk before the mark is,
+    # and the mark as well before the next phase starts
+    local on_target=0
+    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* && "${DRY_RUN:-0}" != "1" ]] && declare -F make_it_last >/dev/null; then
+        on_target=1
+        save_state
+    fi
+    ( umask 077; mkdir -p "${CHECKPOINT_DIR}" )      # or is_own_dir would refuse it
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else
         touch "${CHECKPOINT_DIR}/${name}"
     fi
+    if [[ ${on_target} -eq 1 ]]; then make_it_last; fi
     einfo "Checkpoint set: ${name}"
 }
 
@@ -285,7 +293,10 @@ checkpoint_migrate_to_target() {
     local target_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
     [[ "${CHECKPOINT_DIR}" == "${target_dir}" ]] && return 0
     mkdir -p "${target_dir}"
-    [[ -d "${CHECKPOINT_DIR}" ]] && cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" 2>/dev/null || true
+    # The only record of what is done: deleted here once it is there
+    if [[ -n "$(command ls "${CHECKPOINT_DIR}" 2>/dev/null)" ]]; then
+        cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" || die "The progress cannot be written to the new system. Is the disk full?"
+    fi
     rm -rf "${CHECKPOINT_DIR}"
     CHECKPOINT_DIR="${target_dir}"
     export CHECKPOINT_DIR
@@ -299,44 +310,6 @@ RESUME_FOUND_PARTITION=""
 RESUME_FOUND_FSTYPE=""
 # RESUME_HAS_CONFIG — whether config file was found alongside checkpoints
 RESUME_HAS_CONFIG=0
-
-# _scan_partition_for_resume — Check a single partition for resume data
-# Usage: _scan_partition_for_resume /dev/sdX2 ext4
-# Sets: _SCAN_HAS_CHECKPOINTS, _SCAN_HAS_CONFIG, _SCAN_MOUNTPOINT
-# try_resume_from_disk — Look for a saved installer config on the target.
-# Returns 0 = config recovered, 2 = nothing found. v0.1 does NOT infer config
-# from an installed system the way the Linux family does; within-session resume
-# via /tmp checkpoints (screen_progress) covers crash-and-rerun. Full cross-reboot
-# disk-scan inference is a TODO.
-try_resume_from_disk() {
-    RESUME_FOUND_PARTITION=""
-    RESUME_FOUND_FSTYPE=""
-    export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE
-    # Same-session config in /tmp?
-    if [[ -e "${CONFIG_FILE}" || -L "${CONFIG_FILE}" ]]; then
-        if [[ "${CONFIG_GIVEN:-0}" != "1" ]]; then require_own_config; fi
-        RESUME_FOUND_PARTITION="${CONFIG_FILE}"
-        return 0
-    fi
-    # Try importing each visible ZFS pool read-only and reading our saved config.
-    local pool cfg probe copy found=0
-    probe=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 2
-    for pool in $(zpool import 2>/dev/null | awk '/^[[:space:]]*pool:/{print $2}'); do
-        if zpool import -fN -o readonly=on -R "${probe}" "${pool}" 2>/dev/null; then
-            cfg="${probe}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")"
-            if [[ -f "${cfg}" ]]; then
-                # It carries password hashes: a new file, not one that is there already
-                copy=$(mktemp "${CONFIG_FILE}.XXXXXX") && cp "${cfg}" "${copy}" && mv -f "${copy}" "${CONFIG_FILE}" && found=1 || true
-                RESUME_FOUND_PARTITION="${pool}"
-            fi
-            zpool export "${pool}" 2>/dev/null || true
-            # Only the one from the disk: somebody else can have put a file there by now
-            if [[ ${found} -eq 1 ]]; then rmdir "${probe}" 2>/dev/null || true; return 0; fi
-        fi
-    done
-    rmdir "${probe}" 2>/dev/null || true
-    return 2
-}
 
 bytes_to_human() {
     local bytes="$1"

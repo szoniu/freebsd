@@ -209,7 +209,8 @@ assert_eq "it loads, and a window says what was left out" "0 de.kbd Not in This 
 assert_eq "with nobody at the keyboard no window stops it" "0 de.kbd " "$(UNATTENDED=1 _old_preset "ENABLE_NOCTALIA='yes'")"
 assert_eq "what belongs to an option that was off is not either (every old config had this)" "0 de.kbd " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR='niri'")"
 assert_eq "an option that was off is not worth a window" "0 de.kbd " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR=''" 'OLD_ONE=""' "OLD_TOO='no'   # off")"
-assert_eq "the window is there for --install and --resume as well" "2" "$(grep -A5 'config_load "${CONFIG_FILE}"' "${SCRIPT_DIR}/install.sh" | grep -c say_dropped_options)"
+assert_eq "the window is there for --install and --resume as well" "config_load say_dropped_options resume_interrupted say_dropped_options" "$(
+    for mode in install resume; do sed -n "/^        ${mode})\$/,/;;/p" "${SCRIPT_DIR}/install.sh" | grep -oE '^ *(resume_interrupted|config_load|say_dropped_options)'; done | tr -d ' ' | paste -sd' ' -)"
 assert_eq "no trace of Noctalia in the installer" "" "$(grep -rli noctalia "${SCRIPT_DIR}"/{install.sh,lib,tui,data,presets,hooks} || true)"
 
 echo ""

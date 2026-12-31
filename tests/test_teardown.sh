@@ -35,6 +35,7 @@ chmod +x "${T}/bin/"*
 export PATH="${T}/bin:${PATH}" TMPDIR="${T}/tmp"
 export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/config.conf" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt"
 export GUM_BACKEND=0
+export INSTALLER_PID_FILE="${T}/installer.pid"
 unset ZFS_POOL_NAME BSDINSTALL_SCRIPT
 
 # _run <install.sh arguments> — the installer as it is; prints what it did to the disks
@@ -58,7 +59,10 @@ assert_eq "a variable left in the environment does not change that" "" "$(cat "$
 
 echo "=== What it has mounted it takes down ==="
 SETTINGS="FS_PROFILE=zfs TARGET_DISK=nda0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='\$6\$a\$b'"
-_with "${SETTINGS}; bsdinstall_mount_target; exit 1"
+# bsdinstall has left the pool on the disk it was given
+ON_DISK='zpool() { if [[ "$1" == list ]]; then return 1; fi; command zpool "$@"; }; gpart() { echo "40 100 nda0p3 freebsd-zfs (13G)"; }
+zdb() { printf "    name: %bzroot%b\n    pool_guid: 1\n" "\x27" "\x27"; }'
+_with "${SETTINGS}; ${ON_DISK}; bsdinstall_mount_target; exit 1"
 assert_eq "the target is mounted, then an error" "1" "$(_exported)"
 BSDINSTALL_RC=1 _with "${SETTINGS}; bsdinstall_run"
 assert_eq "bsdinstall fails half way: its pool too" "1" "$(_exported)"
@@ -75,6 +79,8 @@ _with "${SETTINGS}; bsdinstall_run"; first="$(_script_name)"
 assert_eq "bsdinstall gets the generated script" "1" "$(grep -c '^export ZFSBOOT_DISKS="nda0"$' "${SEEN}" || true)"
 assert_eq "…readable for root only" "-rw-------" "$(cat "${SEEN}.mode")"
 assert_eq "…and deleted at the end, with the hashes in it" "gone" "$([[ -e "${first}" ]] && echo "still there" || echo gone)"
+_with "${SETTINGS}; bsdinstall_run; [[ -z \"\$(find '${T}/tmp' -name '*install*')\" ]] && echo gone > '${T}/after'"
+assert_eq "…at once, not at the exit: a lost connection can kill the installer before that" "gone" "$(cat "${T}/after" 2>/dev/null)"
 _with "${SETTINGS}; bsdinstall_run"
 assert_eq "the next run uses another name" "yes" "$([[ "${first}" != none && "$(_script_name)" != "${first}" ]] && echo yes || echo no)"
 _with "${SETTINGS}; bsdinstall_run; bsdinstall_run"

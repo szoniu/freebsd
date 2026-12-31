@@ -53,7 +53,7 @@ tag desc state ...` (TRÓJKI). `dialog_inputbox "TYTUŁ" "default"`, `dialog_pas
   ⚠️ backend `bsddialog` (flagi vs classic dialog) NIE zweryfikowany — gum jest primary.
 - `lib/utils.sh` — sondy FreeBSD (`is_efi`→machdep.bootmethod, `has_network`/`ensure_dns` -t,
   `check_dependencies` FreeBSD, `is_supported_arch` amd64). Wycięty linuksowy resume/inference;
-  `try_resume_from_disk` = minimalny (ZFS import + odczyt configu z `/var/db/freebsd-installer/`).
+  `lib/resume.sh` (od 31.12.2026) = wznowienie po restarcie z ZFS i UFS.
   `try()`/`checkpoint_*`/`generate_password_hash` (openssl passwd -6) — nietknięte/portable.
 - `lib/hardware.sh` — pciconf (DWA formaty: `vendor=`/`device=` i `chip=`), kenv smbios, gpart,
   `detect_wifi` (flaga `WIFI_SUPPORTED=0` dla MT7922 14c3), `detect_device_profile`, `_gpu_driver_for`.

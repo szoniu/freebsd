@@ -34,7 +34,7 @@ tracks implementation status.
 full:      run_configuration_wizard → screen_progress → run_post_install
 configure: run_configuration_wizard
 install:   config_load → screen_progress → run_post_install
-resume:    try_resume_from_disk → (config_load | wizard) → screen_progress → run_post_install
+resume:    resume_interrupted → screen_progress → run_post_install
 ```
 
 `screen_progress()` (`tui/progress.sh`) runs the checkpointed phases in order via `_run_phase`:
@@ -56,8 +56,10 @@ lib/                    — Library modules (SOURCED, never executed)
 │                         checkpoint_set/reached/validate/clear/migrate_to_target,
 │                         is_root/is_efi(machdep.bootmethod)/is_supported_arch(amd64-only)/
 │                         has_network/ensure_dns(ping -t), check_dependencies,
-│                         generate_password_hash (openssl passwd -6), try_resume_from_disk,
+│                         generate_password_hash (openssl passwd -6),
 │                         countdown, bytes_to_human
+├── resume.sh           — --resume: progress kept on the target, find_interrupted (ZFS/UFS, read-only),
+│                         resume_interrupted
 ├── dialog.sh           — TUI wrapper (gum/dialog/whiptail; NOT bsddialog); primitives
 │                         (msgbox/yesno/menu/radiolist/checklist/inputbox/passwordbox/
 │                         infobox/textbox/gauge); register_wizard_screens + run_wizard;
@@ -126,7 +128,7 @@ docs/                   — DESIGN.md (the research brief / spec) + HANDOFF.md (
                           live checklist) + DAILY-DRIVER-AUDIT.md (laptop candidate verdicts)
 presets/                — example.conf
 tests/                  — Standalone tests (test_config / test_hardware / test_checkpoint /
-                          test_validate / test_bsdinstall / test_config_values / test_teardown / test_loader_conf / test_devfs_rules /
+                          test_validate / test_bsdinstall / test_config_values / test_teardown / test_resume / test_loader_conf / test_devfs_rules /
                           test_pkg_branch;
                           shellcheck.sh); live-hw-check.sh
                           (POSIX sh — runs on the bare live medium, do NOT introduce bashisms)
@@ -215,15 +217,46 @@ and exports the pool.
 tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_target`,
 `checkpoint_migrate_to_target` moves checkpoints onto the target so a reformat clears them.
 
-- **Within-session resume** (crash + re-run, /tmp checkpoints): `screen_progress()` counts
-  completed checkpoints and offers to resume; "No" wipes the disk and starts over. **Works today.**
-- **Cross-reboot resume** (`--resume`): `run_post_install` copies the config to
-  `${MOUNTPOINT}/var/db/freebsd-installer/`; `try_resume_from_disk()` finds same-session config
-  in /tmp OR imports each visible ZFS pool read-only and reads it back (returns 0 = recovered,
-  2 = nothing). **Full disk-scan config *inference* from an installed system (the Void
-  `infer_config_from_partition` path) is a TODO** — `try_resume_from_disk` only recovers a
-  config we saved, it does not reconstruct one. `checkpoint_validate` still has Void-era cases
-  (`vmlinuz`, `xbps`) that do not apply to FreeBSD; treat them as inert until reworked.
+- **Progress lives on the target** from the first mount on (`save_progress_on_target`, `lib/resume.sh`): the settings (0600,
+  fixed name, whatever `--config` was called) and the checkpoints, in `/var/db/freebsd-installer`. Not under its `/tmp`,
+  which is a dataset of its own. `forget_progress_on_target` removes both at the end, so a finished system has no copy of
+  the hashes and nothing that `--resume` would take for an interrupted installation.
+- **`--resume` never partitions** (`_KEEP_DISK`, and `_phase_bsdinstall` dies under it). `resume_interrupted` looks into
+  every pool (imported read-only, by its number, under a name of its own: two disks can both have a `zroot`) and every
+  UFS partition, works on a private copy of what it finds, and mounts the target again whatever the checkpoints say.
+  The disk is the one it was found on, not the name in the settings: names change with the disks connected.
+- **A phase is on the disk before it is marked as done** (`make_it_last`): `zpool sync`, and on UFS read-only and back,
+  because `sync` there saves nothing for up to half a minute (measured on a raw disk: 0 of 40 files after `sync` and
+  5 s, 40 of 40 this way). With a file open for writing read-only is refused; then `fsync` on every file and directory.
+- **Every mark comes with `state-<checksum>.tar`** (`save_state`: `/etc`, `/usr/local/etc`, `loader.conf`, the package
+  database), and `--resume` goes back to it: the phase that was cut off installs its packages anew. Without it, cut off in
+  a long phase: on UFS `pkg` said "database disk image is malformed", on ZFS the installation was completed with 256
+  files damaged, because the database is written at once and the files seconds later. Files in `etc` that came later are
+  deleted first (`pkg` keeps an empty one), `resolv.conf` is that of today. After a trial count `pkg check -sa`, a system
+  that starts proves nothing.
+- **The order in `save_state` is the point of it**: packages on the disk, the copy that tells of them, the older copy gone,
+  then the mark, each step flushed before the next. A copy made before its packages were written brought back a database
+  in which they were installed, and `pkg install` left the empty files as they were.
+- **A system started in the meantime** is recognised by `/entropy`, which FreeBSD writes anew at every start (a date would
+  not do, the clock of the medium can be hours off). Its settings go back all the same, so they are packed into
+  `/root/before-resume-<date>.tar` first, and the question says so.
+- **It goes back only after a power cut or a kill.** The exit trap writes everything to the disk and leaves `stopped`
+  (`note_clean_stop`); then a repair made by hand in the new system stays. Only a process that has written the state itself
+  may say so (`_WHOLE`): a `--resume` stopped before it went back would call the damage of the run before it whole.
+- **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
+  `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
+- **A pool is imported by its number, read from the label on `TARGET_DISK`** (`zdb -l`), also without `--resume`: another
+  disk can have a `zroot`, and that there is only one of them does not say whose it is.
+- **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.
+- **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing
+  QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.
+- **Nothing found ends with a message**, not with a new installation: encrypted and closed (GELI: `geli attach`
+  first), several with nobody to ask. Rebuilding lost settings from an installed system is not there (freebsd#2).
+- Stopped before the first mount (`bsdinstall` itself), there is nothing on the disk that says so: `--install` again.
+- **`freebsd-install-baseline` is made after `forget_progress_on_target`**: a boot environment keeps the system as it is for
+  good, the settings with the hashes included.
+- `screen_progress()` without `--resume` still offers to go on when it finds checkpoints in `/tmp`; "No" wipes the disk.
+- `checkpoint_validate` still has Void-era cases (`vmlinuz`, `xbps`) that do not apply to FreeBSD and is not called.
 
 ### `try` and logging
 
@@ -361,6 +394,7 @@ bash tests/test_config_values.sh # a config is read, never run
 bash tests/test_teardown.sh      # whose pool is exported at the end, the script for bsdinstall
 bash tests/test_hardware.sh      # Hardware detection / parsing
 bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
+bash tests/test_resume.sh        # --resume after a restart: which disk, read-only, never partitions
 bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left

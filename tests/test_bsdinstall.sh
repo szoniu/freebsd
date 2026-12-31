@@ -240,6 +240,9 @@ export FULLNAME
 bsdinstall_generate_script
 assert_eq "injected FULLNAME: generated script still parses with sh -n" "true" \
     "$(sh -n "${BSDINSTALL_SCRIPT}" 2>>"${LOG_FILE}" && echo true || echo false)"
+# README has them set for the medium. Its first packages would land in a database of their own.
+assert_eq "what is set for pkg on the medium does not get into the new system" "unset bootstrap" \
+    "$(grep -oE '^unset PKG_DBDIR PKG_CACHEDIR TMPDIR$|pkg bootstrap -f' "${BSDINSTALL_SCRIPT}" | sed 's/ PKG_.*//; s/^pkg //; s/ -f//' | paste -sd' ' -)"
 assert_not_contains "FULLNAME command-sub neutralized (no bare \$(touch)" '$(touch' "${BSDINSTALL_SCRIPT}"
 assert_eq "injection did not execute touch during generation" "absent" \
     "$([[ -e "/tmp/freebsd-test-PWNED-$$" ]] && echo present || echo absent)"

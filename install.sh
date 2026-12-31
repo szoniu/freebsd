@@ -35,6 +35,7 @@ source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/hardware.sh"
 source "${LIB_DIR}/bsdinstall.sh"
 source "${LIB_DIR}/chroot.sh"
@@ -65,15 +66,32 @@ source "${TUI_DIR}/summary.sh"
 source "${TUI_DIR}/progress.sh"
 
 # --- Cleanup trap ---
+# A dry run marks its phases as well. In /tmp the next run took them for its own progress
+# and skipped everything.
+_DRY_RUN_DIR=""
+own_dry_run_dir() {
+    if [[ "${DRY_RUN}" != "1" ]]; then return 0; fi
+    _DRY_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-dry-run.XXXXXX")
+    CHECKPOINT_DIR="${_DRY_RUN_DIR}/checkpoints"
+    export CHECKPOINT_DIR
+}
+remove_dry_run_dir() { if [[ -n "${_DRY_RUN_DIR}" ]]; then rm -rf "${_DRY_RUN_DIR}"; _DRY_RUN_DIR=""; fi; }
+
 cleanup() {
     local rc=$?
     stty echo </dev/tty 2>/dev/null || true
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
+    release_probe || true
+    remove_resume_copy || true
+    remove_dry_run_dir || true
+    if [[ "$(cat "${INSTALLER_PID_FILE}" 2>/dev/null)" == "$$" ]]; then rm -f "${INSTALLER_PID_FILE}"; fi
     # Only what this process has mounted: a second ./install.sh, even --help, would
     # otherwise take the pool away from an installation that is still running.
     if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
+        # No menu on the way out, whatever goes wrong
+        ( NON_INTERACTIVE=1; note_clean_stop ) 2>/dev/null || true
         chroot_teardown 2>/dev/null || true
     fi
     if [[ ${rc} -ne 0 ]]; then
@@ -206,14 +224,12 @@ preflight_checks() {
     einfo "Preflight checks passed"
 }
 
-# run_post_install — save config to target, unmount, offer reboot.
+# run_post_install — clear the progress kept on the target, unmount, offer reboot.
 run_post_install() {
     einfo "=== Post-installation ==="
-    if [[ "${DRY_RUN}" != "1" ]]; then
-        # Persist config to the target for cross-reboot --resume.
-        mkdir -p "${MOUNTPOINT}/var/db/freebsd-installer" 2>/dev/null || true
-        cp -f "${CONFIG_FILE}" "${MOUNTPOINT}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")" 2>/dev/null || true
-    fi
+    forget_progress_on_target
+    # After that: it keeps the system as it is now for good, and the progress has the hashes
+    create_baseline_be
     chroot_teardown
     if dialog_yesno "Reboot" "Installation complete. Reboot now?"; then
         einfo "Rebooting..."
@@ -237,7 +253,7 @@ main() {
     einfo "${INSTALLER_NAME} v${INSTALLER_VERSION}"
     einfo "========================================="
     einfo "Mode: ${MODE}"
-    [[ "${DRY_RUN}" == "1" ]] && ewarn "DRY-RUN mode enabled"
+    if [[ "${DRY_RUN}" == "1" ]]; then ewarn "DRY-RUN mode enabled"; own_dry_run_dir; fi
 
     case "${MODE}" in
         full)
@@ -259,26 +275,23 @@ main() {
             run_post_install
             ;;
         resume)
-            local rc=0
-            try_resume_from_disk || rc=$?
+            is_root || die "--resume has to look at the disks: run it as root"
+            if [[ ${CONFIG_GIVEN} -eq 1 ]]; then die "--resume takes the settings from the disk; --config goes with --install"; fi
             init_dialog
-            case ${rc} in
-                0)
-                    config_load "${CONFIG_FILE}"
-                    deserialize_detected_oses
-                    finalize_config
-                    say_dropped_options "The saved configuration"
-                    dialog_msgbox "Resume" "Recovered configuration. Resuming from the last checkpoint..."
-                    screen_progress
-                    run_post_install
-                    ;;
-                *)
-                    dialog_msgbox "Resume: Nothing Found" "No saved installation found. Starting a full install."
-                    run_configuration_wizard
-                    screen_progress
-                    run_post_install
-                    ;;
-            esac
+            resume_interrupted
+            deserialize_detected_oses
+            finalize_config
+            say_dropped_options "The saved configuration"
+            # From here on the disk is written to, and programs on it are run
+            local since=""
+            if [[ "${RESUME_WAS_STARTED}" == "1" ]]; then
+                since="\n\nThis system has been started since. Its settings (/etc, /usr/local/etc) and the list of packages go back to where the installation stopped. Those of today are kept there in /root/before-resume-<date>.tar."
+            fi
+            if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && ! dialog_yesno "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nGo on where it stopped? The disk is not partitioned again.${since}"; then
+                die "Not resumed. Nothing was changed."
+            fi
+            screen_progress
+            run_post_install
             ;;
         *) die "Unknown mode: ${MODE}" ;;
     esac
