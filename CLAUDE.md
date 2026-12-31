@@ -333,8 +333,9 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 ## Known patterns and pitfalls
 
 - **Nothing is erased before `may_be_erased`** (`tui/progress.sh`: `disk_refusal`, then YES or `--erase`). It is asked
-  before the marks of a finished base system are deleted as well: a "no" there must leave them. The reasons were found with the real bsdinstall 15.1: `zfsboot` formats `/dev/gpt/efiboot0`, which is the ESP of the OTHER
-  disk when that one has the label too. A reason goes when what is behind it is put right, not before. No `--force`.
+  before the marks of a finished base system are deleted as well: a "no" there must leave them. The reasons were found
+  with the real bsdinstall 15.1: `zfsboot` formats `/dev/gpt/efiboot0`, which is the ESP of the OTHER disk when that one
+  has the label too. A reason goes when what is behind it is put right, not before. No `--force`.
 - **Compare a device with `kern.disks` (`_whole_disk`), do not cut the end off its name:** the medium of 15.1 is `da0s2a`.
 - **`bsddialog` is not a TUI backend here.** `check_dependencies` and `init_dialog` both ask `_find_dialog_backend`
   (`lib/dialog.sh`), which counts the bundled gum — on the install media it is the only usable one.
