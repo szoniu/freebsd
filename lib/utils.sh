@@ -220,14 +220,21 @@ has_network() {
 checkpoint_set() {
     local name="$1"
     local meta="${2:-}"
+    # On the new system: what the phase has done has to be on the disk before the mark is,
+    # and the mark as well before the next phase starts
+    local on_target=0
+    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* && "${DRY_RUN:-0}" != "1" ]] && declare -F make_it_last >/dev/null; then
+        on_target=1
+        save_state
+        make_it_last
+    fi
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else
         touch "${CHECKPOINT_DIR}/${name}"
     fi
-    # What has been finished has to survive a power cut, together with this mark
-    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* && "${DRY_RUN:-0}" != "1" ]]; then sync; fi
+    if [[ ${on_target} -eq 1 ]]; then make_it_last; fi
     einfo "Checkpoint set: ${name}"
 }
 

@@ -171,7 +171,7 @@ assert_eq "somebody else's filesystem at the mount point: stops" "is mounted at"
 assert_eq "…and it is not unmounted on the way out" "ours=0" "$(cat "${T}/ours")"
 assert_eq "the target itself: goes on" "" "$(_mount zfs 222 zroot/ROOT/default)"
 assert_eq "…and that one is ours" "ours=1" "$(cat "${T}/ours")"
-assert_eq "UFS: checked, then mounted" "fsck_ufs -y,mount /dev/da0p2" "$(_mount ufs - -)"
+assert_eq "UFS: checked, then mounted" "fsck_ufs -f,mount /dev/da0p2" "$(_mount ufs - -)"
 assert_eq "UFS: mounted already" "" "$(_mount ufs - /dev/da0p2)"
 assert_eq "UFS: something else is there: stops, before any fsck" "is mounted at" "$(_mount ufs - /dev/da9p1)"
 
@@ -225,6 +225,35 @@ touch "${_kept}/checkpoints/finalize"
 assert_eq "finalized, but not cleaned up yet" "finished" "$(progress_state "${T}/mnt")"
 forget_progress_on_target
 assert_eq "a finished system keeps no copy of the hashes" "" "$(command ls "${T}/mnt/var/db")"
+
+echo "=== A finished phase is on the disk before it is called finished ==="
+# _finish <profile> [remount refused] — what checkpoint_set does, in order
+_finish() {
+    (
+        _reset; FS_PROFILE="$1" ZFS_POOL_NAME=zroot CHECKPOINT_DIR="${T}/mnt/var/db/freebsd-installer/checkpoints"; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${CHECKPOINT_DIR}"
+        echo one > "${T}/mnt/etc/rc.conf"; echo db > "${T}/mnt/var/db/pkg/local.sqlite"; : > "${T}/order"; busy="${2:-}"
+        _seen() { echo "$1$([[ -f "${CHECKPOINT_DIR}/gpu" ]] && echo +mark)$([[ -f "${CHECKPOINT_DIR}/../state.tar" ]] && echo +state)" >> "${T}/order"; }
+        mount() { [[ -z "${busy}" ]] || return 1; _seen "$3"; }; zpool() { _seen "$*"; }; sync() { _seen sync; }; sleep() { :; }
+        checkpoint_set gpu >/dev/null 2>&1; paste -sd' ' "${T}/order"
+    )
+}
+assert_eq "UFS: the state and the phase first, then the mark; sync alone does not wait there" "ro+state rw+state ro+mark+state rw+mark+state" "$(_finish ufs)"
+assert_eq "UFS with a file open for writing: sync more than once" "sync+state sync+state sync+state sync+mark+state sync+mark+state sync+mark+state" "$(_finish ufs busy)"
+assert_eq "ZFS: the pool is told to write, it needs no copy" "sync zroot sync zroot+mark" "$(_finish zfs)"
+assert_eq "in /tmp of the medium: nothing of that" "" "$(_reset; mkdir -m 700 "${CHECKPOINT_DIR}"; FS_PROFILE=ufs; mount() { echo mount; }; checkpoint_set gpu 2>/dev/null)"
+
+echo "=== UFS after a power cut: back to the last finished phase ==="
+_reset; ( FS_PROFILE=ufs; mkdir -p "${T}/mnt/etc" "${T}/mnt/usr/local/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/boot"; umount() { :; }; mount() { :; }
+    echo 'sshd_enable="YES"' > "${T}/mnt/etc/rc.conf"; echo good > "${T}/mnt/var/db/pkg/local.sqlite"; echo x > "${T}/mnt/boot/loader.conf"
+    TARGET_DISK=da0; save_progress_on_target; checkpoint_set gpu ) >/dev/null 2>&1
+assert_eq "the copy has the hashes in it: for root only" "-rw-------" "$(command ls -l "${_kept}/state.tar" | cut -c1-10)"
+: > "${T}/mnt/etc/rc.conf"; echo damaged > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; echo new > "${T}/mnt/etc/new"
+_state() { echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/var/db/pkg/local.sqlite") $(command ls "${T}/mnt/var/db/pkg" | wc -l | tr -d ' ')"; }
+( FS_PROFILE=ufs _KEEP_DISK=0; restore_state ) >/dev/null 2>&1
+assert_eq "not outside --resume" " damaged 2" "$(_state)"
+( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "settings and package database; its journal would undo that" 'sshd_enable="YES" good 1' "$(_state)"
+assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"
 
 echo ""
 echo "=== Results ==="

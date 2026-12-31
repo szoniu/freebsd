@@ -27,7 +27,49 @@ save_progress_on_target() {
     chmod 700 "${dir}"
     config_save "${dir}/${_PROGRESS_CONFIG}"
     checkpoint_migrate_to_target
-    sync
+    save_state
+    make_it_last
+}
+
+# make_it_last — Wait until everything written to the new system is on the disk
+#
+# sync is not enough on UFS, it only starts the writing: a power cut took the last half a
+# minute with it, three finished phases, and the package database was damaged. Turning the
+# filesystem read-only and back waits for all of it. That is refused while something has a
+# file open for writing.
+make_it_last() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
+        zpool sync "${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}" 2>/dev/null || sync
+    elif mount -u -o ro "${MOUNTPOINT}" 2>/dev/null; then
+        try "Mounting the new system for writing again" mount -u -o rw "${MOUNTPOINT}"
+    else
+        local i
+        for i in 1 2 3; do sync; sleep 1; done
+    fi
+}
+
+# What the phases change besides installing packages, and which packages there are
+readonly -a _STATE_PARTS=(etc usr/local/etc boot/loader.conf var/db/pkg/local.sqlite)
+
+# save_state — UFS only: a point to go back to. ZFS comes back in a consistent one by itself
+save_state() {
+    if [[ "${DRY_RUN:-0}" == "1" || "${FS_PROFILE:-zfs}" == "zfs" ]]; then return 0; fi
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" part
+    local -a parts=()
+    for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
+    # The old one stays until the new one is whole. Password hashes: for root only.
+    ( umask 077; tar -C "${MOUNTPOINT}" -cf "${dir}/state.tar.new" "${parts[@]}" ) && mv -f "${dir}/state.tar.new" "${dir}/state.tar"
+}
+
+# restore_state — The other half, for --resume. Packages of the phase that was cut off are
+# unknown again, so it installs all of them anew, over whatever half of them is there.
+restore_state() {
+    local tar="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}/state.tar"
+    if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || ! -s "${tar}" ]]; then return 0; fi
+    # Left by the damaged database, and it would be applied to the good one
+    rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite-"*
+    try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
 }
 
 # forget_progress_on_target — The installation is finished: nothing to go on with, and the

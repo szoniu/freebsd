@@ -225,6 +225,10 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   every pool (imported read-only, by its number, under a name of its own: two disks can both have a `zroot`) and every
   UFS partition, works on a private copy of what it finds, and mounts the target again whatever the checkpoints say.
   The disk is the one it was found on, not the name in the settings: names change with the disks connected.
+- **A phase is on the disk before it is marked as done** (`make_it_last`): `zpool sync`, and on UFS read-only and back,
+  because `sync` there only starts the writing. A power cut took the last three finished phases with it, and the package
+  database was damaged, `fsck` or not. So on UFS every mark comes with `state.tar` (settings and that database), and
+  `--resume` goes back to it: packages of the phase that was cut off are installed anew. ZFS needs none of this.
 - **Nothing found ends with a message**, not with a new installation: finished, encrypted and closed (GELI: `geli attach`
   first), several with nobody to ask. Rebuilding lost settings from an installed system is not there (freebsd#2).
 - Stopped before the first mount, the checkpoints are only in `/tmp` of the medium: `--resume` uses them in the same

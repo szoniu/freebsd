@@ -402,8 +402,9 @@ bsdinstall_mount_target() {
         _target_is_free_or "/dev/${root_part:-none}"
         _TARGET_MOUNTED=1
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
-            # After a power cut it is not clean, and would not be mounted for writing
-            if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -y "/dev/${root_part}"; fi
+            # After a power cut it is not clean, and would not be mounted for writing. -f,
+            # because going by its journal alone left files longer than their data
+            if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -f -y "/dev/${root_part}"; fi
             try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
         fi
         esp_part="$(_resolve_part_by_type efi)"

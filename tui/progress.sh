@@ -32,6 +32,7 @@ _phase_bsdinstall() {
 # it so a reformat clears them automatically.
 _phase_mount_target() {
     bsdinstall_mount_target
+    restore_state
     save_progress_on_target
 }
 
