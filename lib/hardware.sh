@@ -345,7 +345,17 @@ _whole_disk() {
     local part disk
     part=$(_real_part "$1")
     for disk in $(_all_disks); do
-        if [[ "${part}" == "${disk}" || "${part}" == "${disk}"[ps.][0-9e]* ]]; then echo "${disk}"; return 0; fi
+        if [[ "${part}" == "${disk}" || "${part}" == "${disk}"[!0-9]* ]]; then echo "${disk}"; return 0; fi
+    done
+}
+
+# _tables_on <disk> [options of gpart show] — Every partition table on it. One in a slice or
+# in an extended partition is a table of its own, and that of the disk can go by another
+# name: diskid/DISK-<serial>, once a pool has been opened through it.
+_tables_on() {
+    local geom
+    for geom in $(gpart show 2>/dev/null | awk '$1 == "=>" { print $4 }' || true); do
+        if [[ "$(_whole_disk "${geom}")" == "$1" ]]; then gpart show "${@:2}" "${geom}" 2>/dev/null || true; fi
     done
 }
 
@@ -372,7 +382,7 @@ _boot_disks() {
 # past the first. Each reason goes when what is behind it is put right.
 disk_refusal() {
     local disk="$1" other medium
-    if [[ " $(_all_disks) " != *" ${disk} "* ]]; then
+    if [[ -z "${disk}" || " $(_all_disks) " != *" ${disk} "* ]]; then
         echo "'${disk}' is not the name of a whole disk. There are: $(_all_disks)."
         return 0
     fi
@@ -385,37 +395,46 @@ disk_refusal() {
         if [[ "${other}" == "${disk}" ]]; then continue; fi
         # zfsboot gives this label to the boot partition of every disk, and then formats the
         # one that goes by it: the first one, which is that of the other disk
-        if gpart show -l "${other}" 2>/dev/null | awk '$4 == "efiboot0" { found = 1 } END { exit !found }'; then
+        if [[ "$(_whole_disk gpt/efiboot0)" == "${other}" ]] || _tables_on "${other}" -l | awk '$4 == "efiboot0" { found = 1 } END { exit !found }'; then
             echo "The boot partition of another disk, ${other}, is called efiboot0. This version of the installer would format that one instead of the one on ${disk}, and neither disk would start. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
             return 0
         fi
         # The new system finds its swap by the name of the disk, and that can change
-        if [[ "${medium}" != *" ${other} "* ]] && gpart show "${other}" 2>/dev/null | awk '$4 ~ /^freebsd/ { found = 1 } END { exit !found }'; then
+        if [[ "${medium}" != *" ${other} "* ]] && _tables_on "${other}" | awk '$4 ~ /^freebsd/ { found = 1 } END { exit !found }'; then
             echo "There is a FreeBSD on another disk, ${other}. This version of the installer cannot tell the two apart safely. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
             return 0
         fi
     done
 }
 
-# disk_is_blank <disk> — No partitions, and nothing but zeros at the start. LUKS, LVM and
-# ZFS can be on a disk without any partition. One that cannot be read is not blank.
+# disk_is_blank <disk> — No partitions, and nothing but zeros at both ends. LUKS, LVM and
+# ZFS can be on a disk without any partition; RAID, gmirror and GELI keep what they need in
+# its last sectors. One that cannot be read is not blank.
 disk_is_blank() {
-    local rest
-    if [[ -n "$(gpart show "$1" 2>/dev/null || true)" ]]; then return 1; fi
-    rest=$(dd if="/dev/$1" bs=1048576 count=1 2>/dev/null | tr -d '\000' | wc -c) || return 1
-    [[ "${rest}" -eq 0 ]]
+    local size at rest
+    if [[ -n "$(_tables_on "$1")" ]]; then return 1; fi
+    size=$(geom disk list "$1" 2>/dev/null | awk '$1 == "Mediasize:" && !n++ { print $2 }') || return 1
+    if [[ ! "${size}" =~ ^[0-9]+$ ]]; then return 1; fi
+    for at in 0 $(( size / 1048576 - 1 )); do      # two, or what is behind the last whole MiB is missed
+        rest=$(dd if="/dev/$1" bs=1048576 skip="${at}" count=2 2>/dev/null | LC_ALL=C tr -d '\000' | wc -c) || return 1
+        if [[ ! "${rest}" =~ ^[[:space:]]*0[[:space:]]*$ ]]; then return 1; fi
+    done
 }
 
 # disk_description <disk> — Enough to tell it from the one next to it. For a window
 disk_description() {
-    local info parts
+    local info part type size seen=" " parts=""
     info=$(geom disk list "$1" 2>/dev/null || true)
     printf '/dev/%s  %s  %s\\nSerial number: %s\\n\\n' "$1" \
         "$(sed -n 's/.*Mediasize:[^(]*(\([^)]*\)).*/\1/p' <<< "${info}")" \
         "$(sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' <<< "${info}")" \
         "$(sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' <<< "${info}")"
-    parts=$(gpart show -p "$1" 2>/dev/null | awk 'NF >= 4 && $3 ~ /[ps][0-9]+$/ { printf "  %s  %s  %s\\n", $3, $4, $NF }' || true)
-    printf '%s' "${parts:-  no partitions, but it is not empty\\n}"
+    while read -r part type size; do
+        part=$(_real_part "${part}")
+        if [[ -z "${part}" || "${seen}" == *" ${part} "* ]]; then continue; fi
+        seen+="${part} " parts+="  ${part}  ${type}  ${size}\\n"
+    done <<< "$(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3, $4, $NF }')"
+    printf '%s' "${parts:-  no partitions\\n}"
 }
 
 # detect_disks — populate AVAILABLE_DISKS: "device|size|model|transport"

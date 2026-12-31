@@ -269,7 +269,7 @@ _phases() {
     (
         _KEEP_DISK="$1"; _reset; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/gpu"
         validate_config() { :; }; maybe_exec() { :; }; dialog_yesno() { echo QUESTION; return 1; }
-        disk_refusal() { :; }; disk_is_blank() { return 0; }      # tests/test_refusal.sh
+        may_be_erased() { :; }      # tests/test_refusal.sh
         for f in preflight_checks bsdinstall_run gpu_install desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize; do eval "${f}() { echo ${f}; }"; done
         bsdinstall_mount_target() { echo mount; }; TARGET_DISK=da0
         screen_progress 2>/dev/null | paste -sd' ' -
@@ -428,6 +428,7 @@ echo "=== \"Go on where it stopped?\" in the same session ==="
 # _again <answer: 0 yes, 1 no, 128 Esc> — what is left of the progress, and whether the phases start
 _again() {
     ( _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; source "${SCRIPT_DIR}/tui/progress.sh"; _KEEP_DISK=0 answer="$1"
+      may_be_erased() { :; }      # tests/test_refusal.sh
       validate_config() { :; }; dialog_yesno() { return "${answer}"; }; _run_phase() { if [[ "$1" == bsdinstall ]]; then echo -n "$([[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skip || echo wipe) "; fi; }
       screen_progress 2>/dev/null ) || echo -n "stops "
     [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo kept || echo gone

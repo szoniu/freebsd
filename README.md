@@ -19,7 +19,7 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 > - **na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`:** `bsdinstall` sformatowałby partycję EFI tamtego dysku, a nowy dysk by nie wstał. Odłącz tamten dysk albo wyłącz go w ustawieniach firmware;
 > - **wybrany dysk to nośnik, z którego działa instalator,** albo nazwa w pliku ustawień nie jest nazwą całego dysku;
 > - **plik ustawień prosi o dual-boot** (`PARTITION_SCHEME` inny niż `auto`): ta wersja zawsze kasuje cały dysk;
-> - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia.
+> - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia, chyba że dodasz `--erase <dysk>`.
 >
 > **Czego odmowa nie obejmuje:** partycja wymiany jest wpisana po nazwie dysku (np. `/dev/nda0p3`). Gdy po dołożeniu, wyjęciu albo przełożeniu dysku tę nazwę dostanie inny dysk, także z Windows, system zacznie zapisywać wymianę na jego partycji o tym numerze. Jeśli komputer ma albo dostanie drugi dysk, zamień wpis w `/etc/fstab` na etykietę niepowtarzalną na tym komputerze (`gpart modify -i 3 -l wymiana-moj nda0`, potem `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`) albo usuń ten wiersz. Numer partycji sprawdź przez `gpart show -p`.
 > Po awarii używaj `--resume`: `--install` zaczyna od nowa.
@@ -208,6 +208,7 @@ bash install.sh --dry-run        # przejdź cały przepływ BEZ operacji destruk
 bash install.sh --config FILE    # użyj konkretnego pliku konfiguracji
 bash install.sh --force          # kontynuuj mimo nieudanych prerequisite-checków
 bash install.sh --non-interactive  # przerwij na każdym błędzie (bez menu recovery)
+bash install.sh --install --erase nda0  # zgoda na skasowanie tego dysku, bez pytania
 ```
 
 Po komunikacie o zakończeniu: wyjmij pendrive i zrestartuj do zainstalowanego systemu.

@@ -27,24 +27,49 @@ assert_eq() {
 }
 
 mkdir -p "${T}/bin" "${T}/tmp"
-export CALLS="${T}/calls" D="${T}/disks" ROOT_IS="${T}/root-is"
-# shellcheck disable=SC2016  # expanded when they run
-{
-    # Partitions with their types, or with -l with their labels
-    printf '%s\n' '#!/bin/sh' 'echo "gpart $*" >> "${CALLS}"' 'if [ "$1" != show ]; then exit 0; fi' 'shift; f=table' \
-        'while [ "${1#-}" != "$1" ]; do case "$1" in *l*) f=labels ;; esac; shift; done' \
-        'for d in ${1:-$(ls "${D}")}; do' '  [ -s "${D}/${d#/dev/}/${f}" ] || { echo "gpart: No such geom: ${d}." >&2; [ $# -eq 0 ] || exit 1; continue; }' \
-        '  cat "${D}/${d#/dev/}/${f}"' 'done' > "${T}/bin/gpart"
-    printf '%s\n' '#!/bin/sh' 'case "$*" in *kern.disks*) echo $(ls "${D}") ;; *bootmethod*) echo UEFI ;; *) exit 1 ;; esac' > "${T}/bin/sysctl"
-    printf '%s\n' '#!/bin/sh' 'echo "mount $*" >> "${CALLS}"' 'if [ "$*" = -p ]; then printf "%s\t/\tufs\tro\t1 1\n" "$(cat "${ROOT_IS}")"; fi' > "${T}/bin/mount"
-    printf '%s\n' '#!/bin/sh' 'printf "%s\n" "  msdosfs/EFISYS  N/A  da0s1" "  ufs/FreeBSD_Install  N/A  da0s2a"' > "${T}/bin/glabel"
-    # zroot is what the machine runs from in one of the cases
-    printf '%s\n' '#!/bin/sh' 'echo "zpool $*" >> "${CALLS}"' 'if [ "$1 $2" = "list -v" ]; then printf "zroot\t19G\n\t/dev/nda0p4\t19G\n"; fi' > "${T}/bin/zpool"
-    # The start of a disk: nothing but zeros, or something
-    printf '%s\n' '#!/bin/sh' 'for a; do case "$a" in if=/dev/*) d="${a#if=/dev/}" ;; esac; done' \
-        'if [ -e "${D}/${d}/unreadable" ]; then exit 1; fi' 'head -c 1048576 /dev/zero' 'if [ -e "${D}/${d}/data" ]; then echo data; fi' > "${T}/bin/dd"
-    printf '%s\n' '#!/bin/sh' 'printf "Geom name: %s\n1. Name: %s\n   Mediasize: 2000398934016 (1.8T)\n   descr: Samsung SSD 990 PRO\n   ident: S-%s\n" "$3" "$3" "$3"' > "${T}/bin/geom"
-}
+# D: a directory for every disk. G: one for every partition table, by the name gpart has for it
+export CALLS="${T}/calls" D="${T}/disks" G="${T}/tables" ROOT_IS="${T}/root-is" POOL_ON="${T}/pool-on" LABELS="${T}/labels"
+# The type in the fourth column, or with -l the label; a number in the third, or with -p the name
+cat > "${T}/bin/gpart" <<'STUB'
+#!/bin/sh
+echo "gpart $*" >> "${CALLS}"
+if [ "$1" != show ]; then exit 0; fi
+shift; f=types names=0
+while [ "${1#-}" != "$1" ]; do case "$1" in *l*) f=labels ;; esac; case "$1" in *p*) names=1 ;; esac; shift; done
+if [ $# -eq 0 ]; then set -- $(cd "${G}" && find . -name types | sed 's|^\./||; s|/types$||' | sort); fi
+for g; do
+    if [ ! -s "${G}/${g}/${f}" ]; then echo "gpart: No such geom: ${g}." >&2; exit 1; fi
+    if [ ${names} -eq 1 ]; then cat "${G}/${g}/${f}"; else sed "/^=>/!s|  ${g}[ps]*\([0-9a-h]*\)  |  \1  |" "${G}/${g}/${f}"; fi
+done
+STUB
+cat > "${T}/bin/sysctl" <<'STUB'
+#!/bin/sh
+case "$*" in *kern.disks*) echo $(ls "${D}") ;; *bootmethod*) echo UEFI ;; *) exit 1 ;; esac
+STUB
+cat > "${T}/bin/mount" <<'STUB'
+#!/bin/sh
+echo "mount $*" >> "${CALLS}"
+if [ "$*" = -p ]; then printf "%s\t/\tufs\tro\t1 1\n" "$(cat "${ROOT_IS}")"; fi
+STUB
+printf '#!/bin/sh\ncat "${LABELS}"\n' > "${T}/bin/glabel"
+cat > "${T}/bin/zpool" <<'STUB'
+#!/bin/sh
+echo "zpool $*" >> "${CALLS}"
+if [ "$1 $2" = "list -v" ]; then printf "zroot\t19G\n\t/dev/%s\t19G\n" "$(cat "${POOL_ON}")"; fi
+STUB
+# A disk of 100 MiB and a half: zeros, and something in one of its MiB (the file "data")
+cat > "${T}/bin/dd" <<'STUB'
+#!/bin/sh
+skip=0 count=1
+for a; do case "$a" in if=/dev/*) d="${a#if=/dev/}" ;; skip=*) skip="${a#skip=}" ;; count=*) count="${a#count=}" ;; esac; done
+if [ -e "${D}/${d}/unreadable" ]; then exit 1; fi
+head -c 1048576 /dev/zero
+if [ -s "${D}/${d}/data" ]; then at=$(cat "${D}/${d}/data"); if [ "$at" -ge "$skip" ] && [ "$at" -lt $((skip + count)) ]; then echo data; fi; fi
+STUB
+cat > "${T}/bin/geom" <<'STUB'
+#!/bin/sh
+printf "Geom name: %s\n1. Name: %s\n   Mediasize: 105381888 (1.8T)\n   descr: Samsung SSD 990 PRO\n   ident: S-%s\n" "$3" "$3" "$3"
+STUB
 for _cmd in zfs umount swapoff swapinfo geli bsdinstall chroot reboot kenv pciconf; do
     # shellcheck disable=SC2016
     printf '#!/bin/sh\necho "%s $*" >> "${CALLS}"\n' "${_cmd}" > "${T}/bin/${_cmd}"
@@ -54,24 +79,33 @@ export PATH="${T}/bin:${PATH}" TMPDIR="${T}/tmp" GUM_BACKEND=0
 export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/config.conf" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt" INSTALLER_PID_FILE="${T}/installer.pid"
 unset ZFS_POOL_NAME BSDINSTALL_SCRIPT
 
-# _disk <name> [<partition> <type> <label>]... — "-" for no label
-_disk() {
-    local name="$1"; shift
-    mkdir -p "${D}/${name}"
-    if [[ $# -eq 0 ]]; then return 0; fi
-    touch "${D}/${name}/data"
-    local file
-    for file in table labels; do printf '=>      40  41942960    %s  GPT  (20G)\n' "${name}" > "${D}/${name}/${file}"; done
+# _table <name> <scheme> [<partition> <type> <label>]... — "-" for no label
+_table() {
+    local name="$1" scheme="$2" file; shift 2
+    mkdir -p "${G}/${name}"
+    for file in types labels; do printf '=>      40  41942960    %s  %s  (20G)\n' "${name}" "${scheme}" > "${G}/${name}/${file}"; done
     while [[ $# -gt 0 ]]; do
-        printf '        40    532480  %s  %s  (260M)\n' "$1" "$2" >> "${D}/${name}/table"
-        printf '        40    532480  %s  %s  (260M)\n' "$1" "$([[ "$3" == "-" ]] && echo '(null)' || echo "$3")" >> "${D}/${name}/labels"
+        printf '        40    532480  %s  %s  (260M)\n' "$1" "$2" >> "${G}/${name}/types"
+        printf '        40    532480  %s  %s  (260M)\n' "$1" "$([[ "$3" == "-" ]] && echo '(null)' || echo "$3")" >> "${G}/${name}/labels"
+        # The first one with a label gets it
+        if [[ "$3" != "-" ]] && ! grep -q "gpt/$3 " "${LABELS}"; then echo "  gpt/$3  N/A  $1" >> "${LABELS}"; fi
         shift 3
     done
-    printf '  41940992      2008  - free -  (1004K)\n' >> "${D}/${name}/table"
+    printf '  41940992      2008  - free -  (1004K)\n' >> "${G}/${name}/types"
+}
+# _disk <name> [partitions as above]
+_disk() {
+    local name="$1"; shift
+    mkdir -p "${D}/${name}"; echo "  diskid/DISK-S${name}  N/A  ${name}" >> "${LABELS}"
+    if [[ $# -gt 0 ]]; then echo 0 > "${D}/${name}/data"; _table "${name}" GPT "$@"; fi
 }
 # The medium of FreeBSD 15.1 as it is: MBR, and in the second slice a table of its own
-_medium() { _disk da0 da0s1 efi - da0s2 freebsd -; echo /dev/ufs/FreeBSD_Install > "${ROOT_IS}"; }
-_reset() { rm -rf "${D}" "${CHECKPOINT_DIR}"; mkdir -p "${D}"; }
+_medium() {
+    _disk da0; _table da0 MBR da0s1 efi - da0s2 freebsd -; _table da0s2 BSD da0s2a freebsd-ufs -
+    printf '%s\n' "  msdosfs/EFISYS  N/A  da0s1" "  ufs/FreeBSD_Install  N/A  da0s2a" >> "${LABELS}"
+    echo /dev/ufs/FreeBSD_Install > "${ROOT_IS}"
+}
+_reset() { rm -rf "${D}" "${G}" "${CHECKPOINT_DIR}"; mkdir -p "${D}" "${G}"; echo nda0p4 > "${POOL_ON}"; echo "  gpt/  N/A  -" > "${LABELS}"; }
 _freebsd() { _disk "$1" "$1p1" efi efiboot0 "$1p2" freebsd-boot gptboot0 "$1p3" freebsd-swap swap0 "$1p4" freebsd-zfs zfs0; }
 _windows() { _disk "$1" "$1p1" efi "EFI" "$1p2" ms-reserved - "$1p3" ms-basic-data "Basic"; }
 
@@ -89,7 +123,7 @@ _install() {
             dialog_inputbox() { echo "$1|$2" >> "'"${T}"'/asked"; echo "${ANSWER:-}"; }'
       echo "${2:-}"
       echo 'screen_progress'; } > "${T}/installer.sh"
-    bash "${T}/installer.sh" ${UNATTENDED:+--non-interactive} > "${T}/out" 2>&1 < /dev/null || true
+    bash "${T}/installer.sh" ${UNATTENDED:+--non-interactive} ${ERASE:+--erase "${ERASE}"} > "${T}/out" 2>&1 < /dev/null || true
     if grep -q '^ERASED' "${CALLS}"; then echo erased; else echo refused; fi
 }
 _says() { if grep -qE -- "$1" "${T}/out"; then echo yes; else echo no; fi; }
@@ -110,6 +144,13 @@ _reset; _medium; _disk nda0 nda0p1 freebsd-ufs -; _disk nda1
 assert_eq "FreeBSD on UFS" "refused" "$(ANSWER=YES _install nda1)"
 _reset; _disk da0 da0p1 efi efiboot0 da0p2 freebsd-ufs rootfs; echo /dev/da0p2 > "${ROOT_IS}"; _disk nda1
 assert_eq "the installer runs from an installed FreeBSD with that label" "refused" "$(ANSWER=YES _install nda1)"
+_reset; _medium; _disk ada0; _table ada0 MBR ada0s1 ntfs - ada0s2 ebr -; _table ada0s2 EBR ada0s5 freebsd -; _disk nda1
+assert_eq "FreeBSD in an extended partition" "refused" "$(ANSWER=YES _install nda1)"
+_reset; _medium; _disk ada0; _table ada0 BSD ada0a freebsd-ufs -; _disk nda1
+assert_eq "FreeBSD on a disk without MBR or GPT" "refused" "$(ANSWER=YES _install nda1)"
+_reset; _medium; _disk nda0; _table diskid/DISK-Snda0 GPT diskid/DISK-Snda0p1 efi efiboot0 diskid/DISK-Snda0p4 freebsd-zfs zfs0; _disk nda1
+assert_eq "the table goes by the serial number of the disk" "refused" "$(ANSWER=YES _install nda1)"
+assert_eq "…it names the disk all the same" "yes" "$(_says 'nda0.*efiboot0')"
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "Windows on the other disk: goes on" "erased" "$(ANSWER=YES _install nda1)"
 _reset; _medium; _disk nda1
@@ -131,6 +172,7 @@ for _s in dual-boot manual; do
     assert_eq "${_s}: an error" "yes" "$([[ "$(_scheme "${_s}")" == *PARTITION_SCHEME* ]] && echo yes || echo no)"
     assert_eq "${_s}: it says that the whole disk would be erased" "yes" "$([[ "$(_scheme "${_s}")" == *"whole disk"* ]] && echo yes || echo no)"
 done
+assert_eq "…but --resume, which erases nothing, goes on with one that was saved" "fine" "$(_KEEP_DISK=1 _scheme manual)"
 assert_eq "the first screen does not promise otherwise" "0" "$(grep -c 'preserve other partitions' "${SCRIPT_DIR}/tui/welcome.sh" || true)"
 
 echo "=== (c) A disk with something on it ==="
@@ -142,6 +184,10 @@ assert_eq "--install, something else typed" "refused 0" "$(ANSWER=yes _install n
 assert_eq "--install, nothing typed" "refused 0" "$(ANSWER='' _install nda0) $(_changed)"
 assert_eq "unattended: refused, there is nobody to ask" "refused 0" "$(UNATTENDED=1 ANSWER=YES _install nda0) $(_changed)"
 assert_eq "…and it asks nothing" "" "$(cat "${T}/asked")"
+assert_eq "…it tells how to say yes beforehand" "yes" "$(_says '--erase nda0')"
+assert_eq "…and does not advise to clear the disk by hand: an old GELI label would stay" "no" "$(_says 'gpart destroy')"
+assert_eq "unattended with --erase nda0" "erased" "$(UNATTENDED=1 ERASE=nda0 _install nda0)"
+assert_eq "…of another disk" "refused 0" "$(UNATTENDED=1 ERASE=nda1 _install nda0) $(_changed)"
 assert_eq "going on after a run that stopped before the disk: asked as well" "refused" "$(ANSWER='' _install nda0 'checkpoint_set preflight')"
 assert_eq "typed in the wizard a moment ago: not asked again" "erased 0" "$(ANSWER='' _install nda0 '_ERASE_CONFIRMED=nda0') $(grep -c YES "${T}/asked" || true)"
 assert_eq "…for that disk only" "refused" "$(ANSWER='' _install nda0 '_ERASE_CONFIRMED=nda1')"
@@ -151,10 +197,19 @@ unset _ERASE_CONFIRMED
 _reset; _medium; _disk nda0
 assert_eq "an empty disk: no question" "erased 0" "$(ANSWER='' _install nda0) $(grep -c YES "${T}/asked" || true)"
 assert_eq "…unattended as well" "erased" "$(UNATTENDED=1 _install nda0)"
-touch "${D}/nda0/data"
-assert_eq "no partitions, but it does not start with zeros (LUKS, LVM, ZFS on the disk itself)" "refused" "$(UNATTENDED=1 _install nda0)"
+for _at in 0 99 100; do
+    echo "${_at}" > "${D}/nda0/data"
+    assert_eq "no partitions, but something in MiB ${_at} of 100 and a half (LUKS, LVM; RAID, GELI)" "refused" "$(UNATTENDED=1 _install nda0)"
+done
 rm "${D}/nda0/data"; touch "${D}/nda0/unreadable"
 assert_eq "a disk that cannot be read is not an empty one" "refused" "$(UNATTENDED=1 _install nda0)"
+
+# "No" to going on means starting over. The marks are all there is of a base system that was
+# never mounted, so they go only when the disk may be erased.
+_reset; _medium; _windows nda0
+MARKS='for cp in preflight bsdinstall; do checkpoint_set "${cp}"; done'
+assert_eq "start over, but YES is not typed" "refused preflight bsdinstall" "$(YESNO=1 ANSWER='' _install nda0 "${MARKS}") $(cd "${CHECKPOINT_DIR}" 2>/dev/null && ls -r | paste -sd' ' -)"
+assert_eq "…and with YES: asked once" "erased 1" "$(YESNO=1 ANSWER=YES _install nda0 "${MARKS}") $(grep -c 'Type YES' "${T}/asked" || true)"
 
 echo "=== (d) The medium the installer runs from ==="
 _list() {
@@ -172,10 +227,18 @@ assert_eq "a partition" "/dev/nda0" "$(_list)"
 echo zroot/ROOT/default > "${ROOT_IS}"; _disk nda10; _disk nda1
 assert_eq "a pool: the disks it is made of, and only those" "/dev/da0 /dev/nda1 /dev/nda10" "$(_list)"
 assert_eq "…--install to it: refused" "refused 0" "$(ANSWER=YES _install nda0) $(_changed)"
+echo nda10p4 > "${POOL_ON}"
+assert_eq "…nda10 is not nda1" "/dev/da0 /dev/nda0 /dev/nda1" "$(_list)"
 echo /dev/nda0p3.eli > "${ROOT_IS}"
 assert_eq "an encrypted partition" "/dev/da0 /dev/nda1 /dev/nda10" "$(_list)"
-echo /dev/iso9660/15_1_RELEASE > "${ROOT_IS}"
+echo /dev/diskid/DISK-Snda1s2a > "${ROOT_IS}"
+assert_eq "a slice by the serial number of its disk" "/dev/da0 /dev/nda0 /dev/nda10" "$(_list)"
+echo /dev/nda1a > "${ROOT_IS}"
+assert_eq "a disk without MBR or GPT" "/dev/da0 /dev/nda0 /dev/nda10" "$(_list)"
+echo /dev/iso9660/15_1_RELEASE > "${ROOT_IS}"; _disk cd0; echo "  iso9660/15_1_RELEASE  N/A  cd0" >> "${LABELS}"
 assert_eq "a CD: every disk is on the list" "/dev/da0 /dev/nda0 /dev/nda1 /dev/nda10" "$(_list)"
+sed -i.old 's|RELEASE  N/A  cd0|RELEASE  N/A  da0|' "${LABELS}"
+assert_eq "the image of a CD written to a stick: the stick is not" "/dev/nda0 /dev/nda1 /dev/nda10" "$(_list)"
 
 echo "=== The wizard ==="
 # _screen <function> <commands before> <commands after> — with everybody typing what ANSWER says
@@ -194,13 +257,17 @@ assert_eq "a disk next to a FreeBSD is refused where it is chosen" "1 " "$(CHOIC
 assert_eq "…with the reason in a window" "yes" "$(grep -q 'nda0.*efiboot0' "${T}/asked" && echo yes || echo no)"
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "next to Windows it is taken" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
+_reset; _medium; _freebsd nda0; _disk nda1
+assert_eq "a dry run says so and goes on: it erases nothing" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select 'DRY_RUN=1' 'echo "${TARGET_DISK:-}"')"
+_reset; _medium; _windows nda1
 assert_eq "YES in the summary counts for the disk shown there" "0 nda1" "$(CHOICE=nda1 ANSWER=YES _screen screen_summary 'TARGET_DISK=nda1' 'echo "${_ERASE_CONFIRMED}"')"
+assert_eq "…the window before it says which disk that is" "yes" "$(grep -q 'S-nda1.*nda1p3  ms-basic-data' "${T}/asked" && echo yes || echo no)"
 assert_eq "…anything else does not" "1 " "$(CHOICE=nda1 ANSWER=yes _screen screen_summary 'TARGET_DISK=nda1' 'echo "${_ERASE_CONFIRMED}"')"
 
 echo "=== Not the name of a whole disk ==="
 _reset; _medium; _windows nda0
-for _n in nda0p3 /dev/nda0 nvd0 gpt/efiboot0; do
-    assert_eq "${_n}: refused" "refused 0" "$(ANSWER=YES _install "${_n}") $(_changed)"
+for _n in nda0p3 /dev/nda0 nvd0 gpt/efiboot0 ""; do
+    assert_eq "'${_n}': refused" "refused 0" "$(ANSWER=YES _install "${_n}") $(_changed)"
 done
 
 echo ""

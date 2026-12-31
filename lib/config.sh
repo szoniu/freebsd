@@ -263,8 +263,8 @@ validate_config() {
     fi
 
     # Nothing reads any other value: with dual-boot, which used to pass here, the whole disk
-    # was erased all the same
-    if [[ -n "${PARTITION_SCHEME:-}" && "${PARTITION_SCHEME}" != "auto" ]]; then
+    # was erased all the same. --resume erases nothing, and may find one of those.
+    if [[ "${_KEEP_DISK:-0}" != "1" && -n "${PARTITION_SCHEME:-}" && "${PARTITION_SCHEME}" != "auto" ]]; then
         errors+=("PARTITION_SCHEME='${PARTITION_SCHEME}' — must be auto: this version erases the whole disk, with every system on it")
     fi
 

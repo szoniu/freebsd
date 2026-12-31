@@ -130,6 +130,7 @@ Options:
   --dry-run       Simulate install without destructive operations
   --force         Continue past failed prerequisite checks
   --non-interactive  Abort on any error (no recovery menu)
+  --erase DISK    With --install: everything on this disk may go (asked for otherwise)
   --help          Show this help
 EOF
 }
@@ -145,6 +146,9 @@ while [[ $# -gt 0 ]]; do
             CONFIG_FILE="$2"; CONFIG_GIVEN=1; shift 2 ;;
         --dry-run)   DRY_RUN=1; shift ;;
         --force)     FORCE=1; shift ;;
+        --erase)
+            [[ $# -lt 2 ]] && die "--erase requires the name of a disk"
+            _ERASE_CONFIRMED="$2"; shift 2 ;;
         --non-interactive) NON_INTERACTIVE=1; shift ;;
         --help|-h)   usage; exit 0 ;;
         *) eerror "Unknown argument: $1"; usage; exit 1 ;;
