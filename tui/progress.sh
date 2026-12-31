@@ -25,7 +25,27 @@ _run_phase() {
 _phase_bsdinstall() {
     # The last line of defence: --resume goes on with what is on the disk
     if [[ "${_KEEP_DISK}" == "1" ]]; then die "--resume never partitions a disk, and the base system is not on ${TARGET_DISK}. Nothing was changed. To start over, run ./install.sh --install"; fi
+    may_be_erased
     bsdinstall_run
+}
+
+# may_be_erased — Stops the installer when TARGET_DISK must not be erased, or nobody has said
+# that it may. Everything on the way to the wipe comes past here.
+_ERASE_CONFIRMED=""      # the disk YES was typed for, or --erase names; never from the environment
+may_be_erased() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local why answer
+    why=$(disk_refusal "${TARGET_DISK}")
+    if [[ -n "${why}" ]]; then die "${why} Nothing was changed."; fi
+    # --install has no wizard, and the name in its file can belong to another disk by now
+    if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] || disk_is_blank "${TARGET_DISK}"; then return 0; fi
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+        die "${TARGET_DISK} is not empty, and nobody is here to say that it may be erased. Nothing was changed. Run it without --non-interactive, or, if everything on that disk may go, add: --erase ${TARGET_DISK}"
+    fi
+    answer=$(dialog_inputbox "Erase This Disk" \
+        "$(disk_description "${TARGET_DISK}")\n\nEverything on it will be lost.\n\nType YES (all caps) to erase it:" "") || answer=""
+    if [[ "${answer}" != "YES" ]]; then die "YES was not typed. Nothing was changed."; fi
+    _ERASE_CONFIRMED="${TARGET_DISK}"
 }
 
 # _phase_mount_target — re-mount the installed system + migrate checkpoints onto
@@ -75,7 +95,10 @@ screen_progress() {
             "Found ${completed} completed phase(s) from a previous run.\n\nResume from where it left off? (Choosing No clears progress and starts over — the disk will be wiped again.)" || rc=$?
         case "${rc}" in
             0) einfo "Resuming — ${completed} phase(s) already done" ;;
-            1) rm -rf "${CHECKPOINT_DIR}" 2>/dev/null || true
+            # First the question, or a "no" to it loses what is done: these marks are all
+            # there is until the new system has been mounted
+            1) may_be_erased
+               rm -rf "${CHECKPOINT_DIR}" 2>/dev/null || true
                einfo "Cleared checkpoints — starting over" ;;
             # Esc says neither, and "no" wipes the disk
             *) die "Neither resumed nor started over. Nothing was changed." ;;

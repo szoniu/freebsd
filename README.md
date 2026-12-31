@@ -12,6 +12,18 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 > Runbook testu na żywym sprzęcie: [`docs/LIVE-TEST.md`](docs/LIVE-TEST.md). Status: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 > **Zanim wymażesz dysk:** checklist sprzętowy na live USB — [`docs/LIVE-USB-CHECKLIST.md`](docs/LIVE-USB-CHECKLIST.md) + `tests/live-hw-check.sh` (krok [5](#5-sprawdź-sprzęt-zanim-wymażesz-dysk) niżej). Co realnie działa na FreeBSD jako daily driver: [`docs/DAILY-DRIVER-AUDIT.md`](docs/DAILY-DRIVER-AUDIT.md).
 
+> ## ⚠️ Drugi dysk w komputerze
+>
+> Przegląd z 31.12.2026 (próby na prawdziwym `bsdinstall` z FreeBSD 15.1 w maszynie wirtualnej) znalazł błędy, które niszczą dane na **innym** dysku niż wybrany. Do czasu ich naprawienia instalator **odmawia**, zanim czegokolwiek dotknie:
+>
+> - **na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`:** `bsdinstall` sformatowałby partycję EFI tamtego dysku, a nowy dysk by nie wstał. Odłącz tamten dysk albo wyłącz go w ustawieniach firmware;
+> - **wybrany dysk to nośnik, z którego działa instalator,** albo nazwa w pliku ustawień nie jest nazwą całego dysku;
+> - **plik ustawień prosi o dual-boot** (`PARTITION_SCHEME` inny niż `auto`): ta wersja zawsze kasuje cały dysk;
+> - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia, chyba że dodasz `--erase <dysk>`.
+>
+> **Czego odmowa nie obejmuje:** partycja wymiany jest wpisana po nazwie dysku (np. `/dev/nda0p3`). Gdy po dołożeniu, wyjęciu albo przełożeniu dysku tę nazwę dostanie inny dysk, także z Windows, system zacznie zapisywać wymianę na jego partycji o tym numerze. Jeśli komputer ma albo dostanie drugi dysk, zamień wpis w `/etc/fstab` na etykietę niepowtarzalną na tym komputerze (`gpart modify -i 3 -l wymiana-moj nda0`, potem `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`) albo usuń ten wiersz. Numer partycji sprawdź przez `gpart show -p`.
+> Po awarii używaj `--resume`: `--install` zaczyna od nowa.
+
 ## Krok po kroku (od zera do działającego systemu)
 
 > **Gdzie fizycznie, skąd zdalnie.** Kroki **1–3b wykonujesz przy maszynie** (klawiatura + ekran targetu) — to kura-i-jajko: bez sieci i działającego `sshd` nie ma jak się połączyć. Od **kroku 4 (bootstrap) możesz już działać przez SSH** z innej maszyny — montowanie tmpfs na `/usr/local` i `/tmp` nie rusza działającego `sshd` (klucze/config są w `/etc`), więc sesja nie pada. Jeśli nie chcesz zdalnie — pomiń §3b i zrób wszystko na targecie; też zadziała.
@@ -20,7 +32,7 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 
 Cztery rzeczy, które musisz załatwić PRZED włożeniem pendrive'a, bo przy targecie będzie za późno:
 
-1. **Cały dysk docelowy zostanie wymazany.** v0.1 robi wyłącznie whole-disk auto layout — dual-boot side-by-side jest **niepodłączony** (szczegóły: [Znane ograniczenia](#znane-ograniczenia--jeszcze-niewspierane)). Jeśli na maszynie jest system, którego nie chcesz stracić (Linux, Windows — łącznie z jego aktywacją), **zrób backup teraz**. Instalator wykrywa Windows/ESP, ale przy `nonInteractive=YES` skasuje je bez drugiego pytania.
+1. **Cały dysk docelowy zostanie wymazany.** v0.1 robi wyłącznie whole-disk auto layout — dual-boot side-by-side jest **niepodłączony** (szczegóły: [Znane ograniczenia](#znane-ograniczenia--jeszcze-niewspierane)). Jeśli na maszynie jest system, którego nie chcesz stracić (Linux, Windows — łącznie z jego aktywacją), **zrób backup teraz**. Instalator pokazuje, co jest na dysku, i czeka na wpisanie `YES`, ale nie każdy system rozpozna.
 2. **Laptop bez portu RJ45? Przygotuj przejściówkę USB-Ethernet** (`ure`/`cdce`) albo kabel do USB-tetheringu z telefonu. Bootstrap instalacji **wymaga sieci kablowej** — WiFi na live media nie jest wspieraną ścieżką, nawet na chipach Intel, które w zainstalowanym systemie działają (WiFi konfigurujesz dopiero w kroku [7](#7-po-pierwszym-boocie)).
 3. **Secure Boot → wyłącz w firmware.** FreeBSD nie ma odpowiednika MOK/shim z rodziny Linux; przy włączonym Secure Boot loader w ogóle się nie uruchomi.
 4. **Sprawdź, czego FreeBSD na Twoim laptopie NIE potrafi** — zanim zainwestujesz wieczór: mikrofon wewnętrzny (DMIC/SOF) i Bluetooth-audio martwe, WiFi max 802.11ac, docki Thunderbolt nie działają, suspend tylko przy S3 w firmware. Werdykty per maszyna: [`docs/DAILY-DRIVER-AUDIT.md`](docs/DAILY-DRIVER-AUDIT.md).
@@ -196,6 +208,7 @@ bash install.sh --dry-run        # przejdź cały przepływ BEZ operacji destruk
 bash install.sh --config FILE    # użyj konkretnego pliku konfiguracji
 bash install.sh --force          # kontynuuj mimo nieudanych prerequisite-checków
 bash install.sh --non-interactive  # przerwij na każdym błędzie (bez menu recovery)
+bash install.sh --install --erase nda0  # zgoda na skasowanie tego dysku, bez pytania
 ```
 
 Po komunikacie o zakończeniu: wyjmij pendrive i zrestartuj do zainstalowanego systemu.
@@ -321,7 +334,7 @@ bectl activate pre-upgrade-2026-06-15     # ustaw jako trwały domyślny
 
 ## Znane ograniczenia / jeszcze niewspierane
 
-- **Dual-boot.** v0.1 robi **tylko whole-disk auto layout**. Auto-ZFS bezwarunkowo `gpart destroy -F` na każdym dysku docelowym i kasuje Windows/ESP bez drugiego pytania przy `nonInteractive=YES`. Dual-boot side-by-side (ręczne `PARTITIONS`/scriptedpart, reuse ESP) jest naszkicowany w zmiennych configu, ale **niepodłączony** — nie celuj tym w dysk, który chcesz zachować.
+- **Dual-boot.** v0.1 robi **tylko whole-disk auto layout** i kasuje wszystko, co jest na wybranym dysku. Plik ustawień z `PARTITION_SCHEME` innym niż `auto` jest odrzucany.
 - **Resume bez zapisanych ustawień.** `--resume` po restarcie działa od pierwszego zamontowania nowego systemu; ustawień, których nie zdążył zapisać, nie odtwarza z plików systemu (freebsd#2). Przerwany sam `bsdinstall` zaczyna się od nowa przez `--install`.
 - **Secure Boot.** Nieobsługiwany. Historia Secure Boot FreeBSD różni się od linuksowego MOK/shim; na razie wyłącz Secure Boot w firmware.
 - **Szyfrowanie dysku (GELI)** jest opcją dla ZFS i dla UFS, eksperymentalną na kapryśnym UEFI (GPD/Surface): sprawdź odblokowanie przy starcie, zanim na nim polegniesz. Utraconego hasła nie da się odzyskać. Przy UFS o hasło pyta instalator, przy ZFS `bsdinstall`, także z `--non-interactive`. Przy starcie pyta program ładujący, z klawiaturą amerykańską. Wymiana obok zaszyfrowanego UFS jest zawsze szyfrowana. Partycja EFI zostaje jawna.
@@ -336,6 +349,7 @@ bash tests/test_hardware.sh      # detekcja sprzętu / mapowanie GPU + firmware
 bash tests/test_checkpoint.sh    # checkpoint set/reached/validate/migrate
 bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
+bash tests/test_refusal.sh       # kiedy instalator odmawia, zanim dotknie dysku
 bash tests/test_bsdinstall.sh    # generacja pliku bsdinstall (preamble + setup script)
 bash tests/shellcheck.sh         # analiza statyczna / lint (potrzebny shellcheck)
 ```

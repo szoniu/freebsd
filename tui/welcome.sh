@@ -65,8 +65,8 @@ Installation aborted. No changes were made to any disk."
     notice_text="Before you continue, please read:
 
   [!] DISK WIPE — the disk you select for an automatic install
-      will be ERASED. Back up anything important first. (Dual-boot
-      and manual schemes preserve other partitions; auto does not.)
+      will be ERASED, with every system on it. There is no dual-boot.
+      Back up anything important first.
 
   [!] WiFi may NOT work — the built-in WiFi on the GPD Pocket 4
       (MediaTek MT7922 / RZ616) and on some Surface models has no

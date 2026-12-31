@@ -67,6 +67,13 @@ Cannot continue."
     # (nda0) so gpart / ZFSBOOT_DISKS / our wipe helper consume it directly.
     local disk="${selected#/dev/}"
 
+    # Now, not after the whole wizard
+    local why; why=$(disk_refusal "${disk}")
+    if [[ -n "${why}" ]]; then
+        dialog_msgbox "Not to This Disk" "${why}\n\nNothing was changed." || true
+        if [[ "${DRY_RUN:-0}" != "1" ]]; then return "${TUI_BACK}"; fi      # a rehearsal goes on
+    fi
+
     # --- Partition scheme: whole-disk auto only (v0.1) -----------------------
     PARTITION_SCHEME="auto"
     export PARTITION_SCHEME

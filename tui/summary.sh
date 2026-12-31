@@ -172,7 +172,7 @@ screen_summary() {
     local warning=""
     warning+="!!! WARNING: DATA DESTRUCTION !!!\n\n"
     warning+="The following disk will be COMPLETELY ERASED:\n\n"
-    warning+="  /dev/${TARGET_DISK:-?}\n\n"
+    warning+="$(disk_description "${TARGET_DISK:-?}")\n\n"
     warning+="ALL existing partitions, operating systems and data on this disk\n"
     warning+="will be permanently lost. This action CANNOT be undone.\n\n"
     warning+="Type YES (all caps) in the next dialog to confirm."
@@ -189,6 +189,8 @@ screen_summary() {
             "Installation not confirmed. You typed: '${confirmation}'\n\nReturning to the summary." || true
         return "${TUI_BACK}"
     fi
+
+    _ERASE_CONFIRMED="${TARGET_DISK}"      # not asked again before it is erased
 
     # --- Countdown --------------------------------------------------------
     # A last abortable pause (Ctrl+C) before the install phase begins. Feed a

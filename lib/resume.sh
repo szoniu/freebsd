@@ -261,7 +261,7 @@ _real_part() {
         labels=$(glabel status -s 2>/dev/null) || labels=""
         real=$(awk -v l="${part}" '$1 == l { print $3; exit }' <<< "${labels}")
         # diskid/DISK-<serial>p3: only the disk is on the list
-        if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+)$ ]]; then
+        if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+|s[0-9]+[a-h]?)$ ]]; then
             real=$(awk -v l="${BASH_REMATCH[1]}" '$1 == l { print $3; exit }' <<< "${labels}")
             real="${real:+${real}${BASH_REMATCH[2]}}"
         fi
