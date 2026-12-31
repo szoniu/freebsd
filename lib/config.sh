@@ -47,7 +47,7 @@ config_save() {
 _CONFIG_DROPPED=""
 _config_plain_lines() {
     _CONFIG_DROPPED=""
-    local file="$1" line name bad=0 line_num=0
+    local file="$1" line name bad=0 line_num=0 off=""
     local q="'" value assignment
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
@@ -64,6 +64,9 @@ _config_plain_lines() {
         if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
             # An option of an older version that was off anyway is not worth a warning
             if [[ "${line#*=}" =~ ^(\'\'|\"\"|\'no\'|\"no\"|no)?[[:blank:]]*(#.*)?$ ]]; then
+                if [[ "${name}" == ENABLE_* ]]; then off+=" ${name#ENABLE_}"; fi
+                elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
+            elif [[ -n "${off}" && " ${off} " == *" ${name%%_*} "* ]]; then     # X_SOMETHING after ENABLE_X=no
                 elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
             else
                 ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
