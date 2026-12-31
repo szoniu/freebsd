@@ -61,7 +61,7 @@ _calls() { grep -E "$1" "${CALLS}" | paste -sd'|' -; }
 
 echo "=== The encrypted layout ==="
 assert_eq "the script goes on after our step" "done" "$(_script :)"
-assert_eq "partitions" "gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m da0|gpart add -t freebsd-swap -s 2g -a 1m da0|gpart add -t freebsd-ufs -a 1m da0" "$(_calls '^gpart')"
+assert_eq "partitions" "gpart destroy -F da0|gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m da0|gpart add -t freebsd-swap -s 2g -a 1m da0|gpart add -t freebsd-ufs -a 1m da0" "$(_calls '^gpart')"
 assert_eq "encrypted before there is a file system, with the flag for the loader" "geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J FILE /dev/da0p3|geli attach -j FILE /dev/da0p3|newfs -U -j /dev/da0p3.eli" "$(_calls '^(geli|newfs) ')"
 assert_eq "with the passphrase that was typed" "passphrase: Tajne haslo|passphrase: Tajne haslo" "$(_calls '^passphrase')"
 assert_eq "the passphrase itself is not in the script" "0" "$(grep -c 'Tajne' "${T}/script")"
@@ -78,6 +78,10 @@ assert_eq "geli fails: nothing goes on, there is no file system without it" "sto
 
 assert_eq "no room for the partition: stops there" "stopped 0" "$(_script 'export GPART_FAILS=freebsd-ufs') $(_calls '^geli ' | grep -c .)"
 
+# try offers it once more: the table and the open container of the first time are there
+assert_eq "tried again: the leftovers of the first time go first" "geli detach -f /dev/da0p3.eli|gpart destroy -F da0|gpart create -s gpt da0" "$(mkdir -p "${T}/dev"; touch "${T}/dev/da0p3.eli" "${T}/dev/da1p3.eli"; _script 'ELI_DIR="${T}/dev"' >/dev/null; rm -f "${T:?}/dev/"*; _calls '^(geli detach|gpart (destroy|create))')"
+assert_eq "the first time there is nothing to close" "0" "$(_script :  >/dev/null; _calls '^geli detach' | grep -c .)"
+
 echo "=== Not encrypted ==="
 assert_eq "as before, by bsdinstall itself" "done bsdinstall scriptedpart da0 GPT { 260M efi, 2g freebsd-swap, auto freebsd-ufs / }|bsdinstall mount" "$(_script 'GELI_ROOT=0') $(_calls '^bsdinstall')"
 assert_eq "…and no geli" "" "$(_calls '^(geli|gpart)')"
@@ -90,7 +94,7 @@ echo "=== The passphrase ==="
 _asked() {
     ( FS_PROFILE=ufs TARGET_DISK=da0 GELI_ROOT=1 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b'; echo 0 > "${T}/n"; answers=("$@")
       dialog_passwordbox() { local n; n=$(cat "${T}/n"); echo $(( n + 1 )) > "${T}/n"; if [[ ${n} -ge ${#answers[@]} || "${answers[n]}" == ESC ]]; then return 1; fi; echo "${answers[n]}"; }
-      dialog_msgbox() { :; }; bsdinstall_wipe_target() { echo "wiped" ; }; _choose_pool_name() { :; }
+      dialog_msgbox() { :; }; _has_terminal() { [[ -z "${NO_TTY:-}" ]]; }; bsdinstall_wipe_target() { echo "wiped" ; }; _choose_pool_name() { :; }
       bsdinstall() { echo "$(cat "${_GELI_PASSFILE}") $(command ls -l "${_GELI_PASSFILE}" | cut -c1-10)" > "${T}/given"; echo "${_GELI_PASSFILE}" > "${T}/name"; }
       bsdinstall_run 2>/dev/null; cat "${T}/given"; if [[ -e "$(cat "${T}/name")" ]]; then echo "file left"; fi ) || echo stops
 }
@@ -99,20 +103,25 @@ assert_eq "a slip: asked again" "wiped dobre1 -rw-------" "$(_asked zle dobre1 d
 assert_eq "empty is none" "wiped dobre1 -rw-------" "$(_asked '' dobre1 dobre1 | paste -sd' ' -)"
 assert_eq "letters the loader has no keys for" "wiped dobre1 -rw-------" "$(_asked 'zażółć' dobre1 dobre1 | paste -sd' ' -)"
 assert_eq "Esc: the disk is left as it is" "stops" "$(_asked ESC)"
+assert_eq "a Tab from the clipboard cannot be typed at the loader" "wiped dobre1 -rw-------" "$(_asked $'a\tb' dobre1 dobre1 | paste -sd' ' -)"
+assert_eq "nobody can type it: stops at once, the disk is left as it is" "stops 0" "$(NO_TTY=1 _asked dobre1 dobre1) $(cat "${T}/n")"
+assert_eq "…and never without an end" "stops 5" "$(_asked '' '' '' '' '' '' '' '') $(cat "${T}/n")"
 assert_eq "the exit trap deletes it as well" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_geli_passfile)"
 
 echo "=== After bsdinstall, and with --resume ==="
-# _root <part>.eli there? — what is mounted as the new system
+# _root <part>.eli there?> <GELI_ROOT> [container on the disk] — what is mounted as the new system
 _root() {
     ( FS_PROFILE=ufs TARGET_DISK=da0 GELI_ROOT="$2" _KEEP_DISK=0 RESUME_ROOT_PART=""; : > "${CALLS}"; ELI_DIR="${T}/dev"; mkdir -p "${ELI_DIR}"; rm -f "${ELI_DIR:?}/"*; [[ -z "$1" ]] || touch "${ELI_DIR}/$1"
-      gpart() { echo "40 100 da0p3 freebsd-ufs (13G)"; }; mount() { if [[ "$*" != -p ]]; then echo "mount $*" >> "${CALLS}"; fi; }
+      gpart() { echo "40 100 da0p3 freebsd-ufs (13G)"; }; geli() { [[ "$1" == dump && -n "${container}" ]]; }; container="${3:-}"; mount() { if [[ "$*" != -p ]]; then echo "mount $*" >> "${CALLS}"; fi; }
       bsdinstall_mount_target > "${T}/out" 2>&1 ) || grep -oE 'geli attach da0p3' "${T}/out" | head -1
     grep -oE '^mount /dev/da0p3[^ ]*' "${CALLS}"
 }
 assert_eq "still open after bsdinstall: that one is mounted" "mount /dev/da0p3.eli" "$(_root da0p3.eli 1)"
-assert_eq "closed: says what to do, mounts nothing" "geli attach da0p3" "$(_root '' 1)"
+assert_eq "closed: says what to do, mounts nothing" "geli attach da0p3" "$(_root '' 1 container)"
+# An older version saved the wish and made the disk in the clear
+assert_eq "wanted encrypted, and it is not: said loudly, but it can be gone on with" "mount /dev/da0p3 NOT encrypted" "$(_root '' 1) $(grep -o 'NOT encrypted' "${T}/out")"
 assert_eq "not encrypted" "mount /dev/da0p3" "$(_root '' 0)"
-assert_eq "an open one on the disk that is to be erased is closed first" "geli detach -f /dev/da0p3.eli" "$( ( TARGET_DISK=da0; : > "${CALLS}"; PATH="${T}/bin:${PATH}"; ELI_DIR="${T}/dev"; touch "${T}/dev/da0p3.eli"; zpool() { :; }; swapoff() { :; }; umount() { :; }
+assert_eq "an open one on the disk that is to be erased is closed, and its label cleared: the loader would ask for the old passphrase" "geli detach -f /dev/da0p3.eli|geli clear /dev/da0p3" "$( ( TARGET_DISK=da0; : > "${CALLS}"; PATH="${T}/bin:${PATH}"; ELI_DIR="${T}/dev"; touch "${T}/dev/da0p3.eli"; zpool() { :; }; swapoff() { :; }; umount() { :; }
     gpart() { if [[ "$1" == show ]]; then echo "40 100 da0p3 freebsd-ufs (13G)"; fi; }; bsdinstall_wipe_target >/dev/null 2>&1 ); _calls '^geli')"
 
 echo ""

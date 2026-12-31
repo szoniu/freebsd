@@ -28,16 +28,18 @@ assert_eq() {
 }
 
 # --- Disks --------------------------------------------------------------------
-# ${T}/pools: "<number> <name> <partition> <imported or ->"
+# ${T}/pools: "<number> <name> <partition> <imported or ->", one line for every device
 gpart() {
     if [[ "$1" == show ]]; then awk -v d="$3" 'index($3, d "p") == 1 { print "40 100 " $3 " freebsd-zfs (13G)" }' "${T}/pools"; else echo "gpart $*" >> "${T}/calls"; fi
-    if [[ "$1" == destroy ]]; then sed -i.bak "/ ${*: -1}p/d" "${T}/pools"; fi
+    if [[ "$1" == destroy ]]; then sed -i.bak -E "/ ${*: -1}(p[0-9]+)? /d" "${T}/pools"; fi
 }
 zdb() { awk -v p="${2#/dev/}" -v q="'" '$3 == p { print "    name: " q $2 q; print "    pool_guid: " $1 }' "${T}/pools"; }
 zpool() {
     case "$*" in
-        import) awk '$4 == "-" { print "   pool: " $2; print "     id: " $1; print " config:" }' "${T}/pools" ;;
-        "list -H -o guid,name") awk '$4 != "-" { print $1 "\t" $2 }' "${T}/pools" ;;
+        import) awk '$4 == "-" { if (!seen[$1]++) { print "   pool: " $2; print "     id: " $1; print " config:\n\n\t" $2 "  ONLINE\n\t  mirror-0  ONLINE" } print "\t    " $3 "  ONLINE" }' "${T}/pools" ;;
+        "list -H -o name") awk '$4 != "-" && !seen[$1]++ { print $2 }' "${T}/pools" ;;
+        "list -v -H -P "*) awk -v n="${*: -1}" '$4 != "-" && $2 == n { print "\t/dev/" $3 "\t12G" }' "${T}/pools" ;;
+        "export -f "*) echo "zpool $*" >> "${T}/calls"; awk -v n="${*: -1}" '$2 == n { $4 = "-" } { print }' "${T}/pools" > "${T}/pools.new"; mv "${T}/pools.new" "${T}/pools" ;;
         *) echo "zpool $*" >> "${T}/calls" ;;
     esac
 }
@@ -63,6 +65,17 @@ assert_eq "the pool on the disk that is erased does not count" "zroot" "$(_insta
 echo "=== Whose pool is let go before the disk is erased ==="
 assert_eq "the one on this disk, whatever it is called" "zroot; export -f old" "$(_install '7 old da0p3 imported')"
 assert_eq "not one on another disk with the name of ours" "zroot2" "$(_install '7 zroot ada1p3 imported')"
+
+assert_eq "a mirror with one half on this disk: let go, and the other half keeps the name" "zroot2; export -f zroot" "$(_install $'7 zroot da0p3 imported\n7 zroot ada1p3 imported')"
+assert_eq "…the same when it is not imported" "zroot2" "$(_install $'7 zroot da0p3 -\n7 zroot ada1p3 -')"
+assert_eq "a copy of another disk, same number: that other one is left alone" "zroot2" "$(_install $'7 zroot ada1p3 imported\n7 zroot da0p3 -')"
+assert_eq "on the whole disk, without partitions" "zroot; export -f zroot" "$(_install '7 zroot da0 imported')"
+assert_eq "imported under another name to look at it" "zroot; export -f look_12" "$(_install '7 look_12 da0p3 imported')"
+
+echo "=== What the summary says before anything is erased ==="
+_said() { ( echo "$1" | grep . > "${T}/pools" || true; TARGET_DISK=da0 DRY_RUN="${2:-0}"; pool_name_expected zroot ); }
+assert_eq "taken by another disk; ours, about to go; a mirror; a dry run looks at nothing" "zroot2 zroot zroot2 zroot" \
+    "$(_said '1 zroot ada1p3 -') $(_said '1 zroot da0p3 -') $(_said $'1 zroot da0p3 -\n1 zroot ada1p3 -') $(_said '1 zroot ada1p3 -' 1)"
 
 echo "=== Going on in the same session ==="
 # _go_on <disk chosen now> — the settings of this session still say zroot

@@ -146,15 +146,15 @@ _emit_ufs_preamble() {
 _emit_ufs_encryption() {
     local swap_token="$1" boot="${BOOT_TYPE:-auto}"
     if [[ "${boot}" == "auto" ]]; then boot="UEFI"; fi      # as in _emit_ufs_preamble
-    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q\n' \
-        "${TARGET_DISK}" "${boot}" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}"
+    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q UFS_ELI_DIR=%q\n' \
+        "${TARGET_DISK}" "${boot}" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}" "${ELI_DIR}"
     cat <<'STEP'
 bsdinstall() {
 	if [ "$1" != scriptedpart ]; then command bsdinstall "$@"; return; fi
 	if [ "$UFS_GELI" = 1 ]; then ufs_encrypted_part; else command bsdinstall "$@"; fi
 	# .eli: a new key at every start, nobody has to type one. Next to an encrypted root a
 	# swap in the clear would give away what is in memory, its key included.
-	sed 's|^\([^[:space:]]*\)\([[:space:]].*[[:space:]]swap[[:space:]]\)|\1.eli\2|' "$PATH_FSTAB" > "$PATH_FSTAB.new"
+	sed '/^[^[:space:]]*\.eli[[:space:]]/!s|^\([^[:space:]]*\)\([[:space:]].*[[:space:]]swap[[:space:]]\)|\1.eli\2|' "$PATH_FSTAB" > "$PATH_FSTAB.new"
 	mv "$PATH_FSTAB.new" "$PATH_FSTAB"
 	mkdir -p "$BSDINSTALL_TMPBOOT"
 	echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
@@ -167,6 +167,11 @@ ufs_part() {
 }
 ufs_encrypted_part() {
 	esp="" swap=""
+	# When it is tried again after an error, there is what the first time has made
+	for eli in "$UFS_ELI_DIR/$UFS_DISK"p*.eli; do
+		if [ -e "$eli" ]; then geli detach -f "/dev/${eli##*/}"; fi
+	done
+	gpart destroy -F "$UFS_DISK" 2>/dev/null || true
 	gpart create -s gpt "$UFS_DISK"
 	case "$UFS_BOOT" in
 	*BIOS*)
@@ -195,18 +200,22 @@ STEP
 }
 
 _GELI_PASSFILE=""      # set by this process only
+_has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 
 # _ask_geli_passphrase — For an encrypted UFS; for ZFS zfsboot asks by itself. Asked before
 # the disk is touched, and kept in memory (/tmp of the medium) until the disk is made.
 _ask_geli_passphrase() {
     if [[ "${GELI_ROOT:-0}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
-    local first second
+    _has_terminal || die "An encrypted disk needs somebody to type the passphrase, and there is no terminal. Nothing was changed."
+    local first second tries=0
     while true; do
+        tries=$(( tries + 1 ))
+        if [[ ${tries} -gt 5 ]]; then die "No passphrase after five times, no encrypted disk. Nothing was changed."; fi
         first=$(dialog_passwordbox "Disk Encryption" \
             "Passphrase for the disk. It is asked for at every start.\n\nThe loader has an American keyboard and takes plain letters, digits and signs only. A lost passphrase cannot be recovered.") \
             || die "No passphrase, no encrypted disk. Nothing was changed."
         if [[ -z "${first}" ]]; then dialog_msgbox "Error" "The passphrase cannot be empty." || true; continue; fi
-        if [[ "${first}" == *[![:ascii:]]* ]]; then dialog_msgbox "Error" "Only letters without accents, digits and signs: the loader has no keys for the others." || true; continue; fi
+        if [[ "${first}" == *[![:ascii:]]* || "${first}" == *[[:cntrl:]]* ]]; then dialog_msgbox "Error" "Only letters without accents, digits and signs: the loader has no keys for the others." || true; continue; fi
         second=$(dialog_passwordbox "Disk Encryption" "The same passphrase again:") || die "No passphrase, no encrypted disk. Nothing was changed."
         if [[ "${first}" == "${second}" ]]; then break; fi
         dialog_msgbox "Error" "The two do not match. Try again." || true
@@ -379,17 +388,34 @@ SETUP
 # disable its swap, unmount ${MOUNTPOINT}, clear stale GPT/ZFS labels. bsdinstall
 # auto-ZFS also gpart-destroys, but a half-finished previous run can leave an
 # imported pool / labels that make it fail — so we clean first. Idempotent.
-_is_on_target() { [[ "$(_id_of_pool_on "${TARGET_DISK#/dev/}" "$2" || true)" == "$1" ]]; }
+# _pool_uses_target <imported pool> — Is one of its devices on the disk that gets erased?
+_pool_uses_target() {
+    local dev
+    for dev in $(zpool list -v -H -P "$1" 2>/dev/null | awk '$1 ~ "^/dev/" { print $1 }' || true); do
+        if [[ "$(_disk_of "${dev}")" == "${TARGET_DISK#/dev/}" ]]; then return 0; fi
+    done
+    return 1
+}
 
-# free_pool_name <wanted> — That name, or with a number behind it when a pool on another
-# disk has it. bsdinstall stops at a question then, also when nobody is there to answer.
+# free_pool_name <wanted> [names that are taken] — That name, or with a number behind it.
+# bsdinstall stops at a question when it is taken, also when nobody is there to answer.
 free_pool_name() {
-    local name="$1" n=2 id other taken=" "
-    while read -r id other; do
-        if [[ -n "${id}" ]] && ! _is_on_target "${id}" "${other}"; then taken+="${other} "; fi
-    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true; _pools_to_look_into)"
-    while [[ "${taken}" == *" ${name} "* ]]; do name="$1${n}"; n=$(( n + 1 )); done
+    local name="$1" n=2 taken="${2-$(zpool list -H -o name 2>/dev/null || true; _pools_to_look_into | cut -d' ' -f2)}"
+    while grep -qxF -- "${name}" <<< "${taken}"; do name="$1${n}"; n=$(( n + 1 )); done
     echo "${name}"
+}
+
+# pool_name_expected <wanted> — For the summary, before the disk is erased: a pool stays
+# when a part of it is on another disk
+pool_name_expected() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then echo "$1"; return 0; fi
+    local name dev taken=""
+    while read -r name dev; do
+        if [[ -n "${name}" && "$(_disk_of "${dev}")" != "${TARGET_DISK#/dev/}" ]]; then taken+="${name}"$'\n'; fi
+    done <<< "$(for name in $(zpool list -H -o name 2>/dev/null || true); do zpool list -v -H -P "${name}" 2>/dev/null | awk -v n="${name}" '$1 ~ "^/dev/" { print n, $1 }' || true; done
+        zpool import 2>/dev/null | awk '$1 == "pool:" { n = $2; inside = 0 } $1 == "config:" { inside = 1; next }
+            inside && NF > 1 && $1 != n && $1 !~ /^(mirror|raidz[0-9]*|draid.*|replacing|spare)-[0-9]+$/ { print n, $1 }' || true)"
+    free_pool_name "$1" "${taken}"
 }
 
 # _choose_pool_name — For the pool that is about to be made
@@ -428,10 +454,10 @@ bsdinstall_wipe_target() {
     einfo "Preparing ${TARGET_DISK} for install (wipe)..."
     swapoff -a 2>/dev/null || true
     # Only what is on this disk: a pool on another one can have the same name
-    local id name
-    while read -r id name; do
-        if [[ -n "${id}" ]] && _is_on_target "${id}" "${name}"; then zpool export -f "${name}" 2>/dev/null || true; fi
-    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true)"
+    local pool
+    for pool in $(zpool list -H -o name 2>/dev/null || true); do
+        if _pool_uses_target "${pool}"; then zpool export -f "${pool}" 2>/dev/null || true; fi
+    done
     umount -f "${MOUNTPOINT}/dev" 2>/dev/null || true
     umount -f "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
     umount -f "${MOUNTPOINT}" 2>/dev/null || true
@@ -439,6 +465,9 @@ bsdinstall_wipe_target() {
     for p in $(gpart show -p "${TARGET_DISK}" 2>/dev/null | awk 'NF>=4 && $3 ~ /[ps][0-9]+$/{print $3}'); do
         # Open, it would keep the partition table from being erased
         if [[ -e "${ELI_DIR}/${p}.eli" ]]; then geli detach -f "/dev/${p}.eli" 2>/dev/null || true; fi
+        # Its label is in the last sector, and a new partition of the same size ends there as
+        # well: the loader would go on asking for the old passphrase
+        geli clear "/dev/${p}" 2>/dev/null || true
         zpool labelclear -f "/dev/${p}" 2>/dev/null || true
     done
     gpart destroy -F "${TARGET_DISK}" 2>/dev/null || true
@@ -454,10 +483,11 @@ remove_bsdinstall_script() {
 # bsdinstall_run — wipe + execute the scripted install.
 bsdinstall_run() {
     _ask_geli_passphrase
+    bsdinstall_wipe_target
+    # Only now: what is left has its name, whatever disks it was on
     _choose_pool_name
     bsdinstall_generate_script
-    _TARGET_MOUNTED=1     # from here on the pool and the mounts are of this process
-    bsdinstall_wipe_target
+    _TARGET_MOUNTED=1     # from here on the pool of that name and the mounts are of this process
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
         einfo "[DRY-RUN] would run: bsdinstall script ${BSDINSTALL_SCRIPT}"
         einfo "[DRY-RUN] generated script:"
@@ -547,8 +577,12 @@ bsdinstall_mount_target() {
         if [[ -n "${root_part}" && "${root_part}" != *.eli ]]; then
             if [[ -e "${ELI_DIR}/${root_part}.eli" ]]; then
                 root_part+=".eli"
+            elif geli dump "/dev/${root_part}" >/dev/null 2>&1; then
+                die "The new system on ${root_part} is encrypted and closed. Open it (geli attach ${root_part}) and run the installer again, in the same way as now."
             elif [[ "${GELI_ROOT:-0}" == "1" ]]; then
-                die "The new system on ${root_part} is encrypted and closed. Open it (geli attach ${root_part}) and run --resume."
+                # Asked for with a version before 31.12.2026, which did not do it
+                ewarn "The disk is NOT encrypted, although the settings ask for it. To have it encrypted, install again."
+                GELI_ROOT=0; export GELI_ROOT
             fi
         fi
         _target_is_free_or "/dev/${root_part:-none}"
