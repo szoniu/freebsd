@@ -72,6 +72,9 @@ assert_eq "the kernel can open it" 'aesni_load="YES"|geom_eli_load="YES"' "$(cat
 assert_eq "bsdinstall makes no partitions of its own, everything else is its job" "bsdinstall mount" "$(_calls '^bsdinstall')"
 _script 'BOOT_TYPE=BIOS' >/dev/null
 assert_eq "without UEFI: the boot code that can ask for the passphrase" "gpart add -t freebsd-boot -s 512k da0|gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da0" "$(_calls 'boot')"
+assert_eq "auto: what this machine starts with" "1 0 / 0 1" "$(_script 'BOOT_TYPE=auto; sysctl() { echo BIOS; }' >/dev/null; echo "$(_calls 'add' | grep -c freebsd-boot) $(_calls 'add' | grep -c 'efi')") / $(_script 'BOOT_TYPE=auto; sysctl() { echo UEFI; }' >/dev/null; echo "$(_calls 'add' | grep -c freebsd-boot) $(_calls 'add' | grep -c 'efi')")"
+_script 'GELI_ROOT=0; BOOT_TYPE=auto; sysctl() { echo BIOS; }' >/dev/null
+assert_eq "…without encryption as well" "bsdinstall scriptedpart da0 GPT { 512k freebsd-boot, 2g freebsd-swap, auto freebsd-ufs / }|bsdinstall mount" "$(_calls '^bsdinstall')"
 _script 'SWAP_TYPE=none' >/dev/null
 assert_eq "no swap wanted" "2" "$(wc -l < "${T}/etc/fstab" | tr -d ' ')"
 assert_eq "geli fails: nothing goes on, there is no file system without it" "stopped 0" "$(GELI_FAILS=1 _script 'export GELI_FAILS=1') $(_calls '^newfs ' | grep -c .)"
@@ -80,6 +83,7 @@ assert_eq "no room for the partition: stops there" "stopped 0" "$(_script 'expor
 
 # try offers it once more: the table and the open container of the first time are there
 assert_eq "tried again: the leftovers of the first time go first" "geli detach -f /dev/da0p3.eli|gpart destroy -F da0|gpart create -s gpt da0" "$(mkdir -p "${T}/dev"; touch "${T}/dev/da0p3.eli" "${T}/dev/da1p3.eli"; _script 'ELI_DIR="${T}/dev"' >/dev/null; rm -f "${T:?}/dev/"*; _calls '^(geli detach|gpart (destroy|create))')"
+assert_eq "…also when the disk is written with /dev/" "geli detach -f /dev/da0p3.eli|gpart destroy -F da0|gpart create -s gpt da0" "$(touch "${T}/dev/da0p3.eli"; _script 'ELI_DIR="${T}/dev"; TARGET_DISK=/dev/da0' >/dev/null; rm -f "${T:?}/dev/"*; _calls '^(geli detach|gpart (destroy|create))')"
 assert_eq "the first time there is nothing to close" "0" "$(_script :  >/dev/null; _calls '^geli detach' | grep -c .)"
 
 echo "=== Not encrypted ==="
@@ -108,21 +112,37 @@ assert_eq "nobody can type it: stops at once, the disk is left as it is" "stops 
 assert_eq "…and never without an end" "stops 5" "$(_asked '' '' '' '' '' '' '' '') $(cat "${T}/n")"
 assert_eq "the exit trap deletes it as well" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_geli_passfile)"
 
+# The real dialog_passwordbox, with gum replaced
+_typed() { ( DIALOG_CMD=gum; gum() { printf '%s\n' "$1x" >/dev/null; printf '%s\n' "${typed}"; }; typed="$1"; _gum_backtitle() { :; }; _gum_style_box() { :; }; _gum_drain_tty() { :; }; _gum_time_ms() { echo 0; }; stty() { :; }
+    eval "$(declare -f dialog_passwordbox | sed 's|/dev/tty|/dev/null|g')"; dialog_passwordbox T x 2>/dev/null ); }
+assert_eq "what is typed is what comes out" '-n|a\b%s|x y' "$(_typed -n)|$(_typed 'a\b%s')|$(_typed 'x y')"
+
 echo "=== After bsdinstall, and with --resume ==="
 # _root <part>.eli there?> <GELI_ROOT> [container on the disk] — what is mounted as the new system
 _root() {
-    ( FS_PROFILE=ufs TARGET_DISK=da0 GELI_ROOT="$2" _KEEP_DISK=0 RESUME_ROOT_PART=""; : > "${CALLS}"; ELI_DIR="${T}/dev"; mkdir -p "${ELI_DIR}"; rm -f "${ELI_DIR:?}/"*; [[ -z "$1" ]] || touch "${ELI_DIR}/$1"
-      gpart() { echo "40 100 da0p3 freebsd-ufs (13G)"; }; geli() { [[ "$1" == dump && -n "${container}" ]]; }; container="${3:-}"; mount() { if [[ "$*" != -p ]]; then echo "mount $*" >> "${CALLS}"; fi; }
+    ( set -Eeuo pipefail; shopt -s inherit_errexit; FS_PROFILE=ufs TARGET_DISK=da0 GELI_ROOT="$2" _KEEP_DISK=0 RESUME_ROOT_PART=""; : > "${CALLS}"; ELI_DIR="${T}/dev"; mkdir -p "${ELI_DIR}"; rm -f "${ELI_DIR:?}/"*; [[ -z "$1" ]] || touch "${ELI_DIR}/$1"
+      gpart() { echo "40 100 da0p3 freebsd-ufs (13G)"; }; geli() { [[ "$1" == dump && -n "${container}" ]]; }; container="${3:-}"; if [[ -n "${ANSWER:-}" ]]; then NON_INTERACTIVE=0; dialog_yesno() { return "${ANSWER}"; }; fi; mount() { if [[ "$*" != -p ]]; then echo "mount $*" >> "${CALLS}"; fi; }
       bsdinstall_mount_target > "${T}/out" 2>&1 ) || grep -oE 'geli attach da0p3' "${T}/out" | head -1
     grep -oE '^mount /dev/da0p3[^ ]*' "${CALLS}"
 }
 assert_eq "still open after bsdinstall: that one is mounted" "mount /dev/da0p3.eli" "$(_root da0p3.eli 1)"
 assert_eq "closed: says what to do, mounts nothing" "geli attach da0p3" "$(_root '' 1 container)"
-# An older version saved the wish and made the disk in the clear
-assert_eq "wanted encrypted, and it is not: said loudly, but it can be gone on with" "mount /dev/da0p3 NOT encrypted" "$(_root '' 1) $(grep -o 'NOT encrypted' "${T}/out")"
+# An older version saved the wish and made the disk in the clear; or the wish is newer
+assert_eq "wanted encrypted, and it is not: nobody to ask, stops" " NOT encrypted" "$(_root '' 1) $(grep -o 'NOT encrypted' "${T}/out")"
+assert_eq "…somebody says to go on without" "mount /dev/da0p3" "$(ANSWER=0 _root '' 1)"
+assert_eq "…or does not" "" "$(ANSWER=1 _root '' 1)"
 assert_eq "not encrypted" "mount /dev/da0p3" "$(_root '' 0)"
-assert_eq "an open one on the disk that is to be erased is closed, and its label cleared: the loader would ask for the old passphrase" "geli detach -f /dev/da0p3.eli|geli clear /dev/da0p3" "$( ( TARGET_DISK=da0; : > "${CALLS}"; PATH="${T}/bin:${PATH}"; ELI_DIR="${T}/dev"; touch "${T}/dev/da0p3.eli"; zpool() { :; }; swapoff() { :; }; umount() { :; }
+assert_eq "an open one on the disk that is to be erased is closed, and its label cleared: the loader would ask for the old passphrase" "geli detach -f /dev/da0p3.eli|geli clear /dev/da0p3|geli clear /dev/da0" "$( ( TARGET_DISK=da0; : > "${CALLS}"; PATH="${T}/bin:${PATH}"; ELI_DIR="${T}/dev"; touch "${T}/dev/da0p3.eli"; zpool() { :; }; swapoff() { :; }; umount() { :; }
     gpart() { if [[ "$1" == show ]]; then echo "40 100 da0p3 freebsd-ufs (13G)"; fi; }; bsdinstall_wipe_target >/dev/null 2>&1 ); _calls '^geli')"
+
+# _look <open one, or nothing> — how --resume sees an encrypted UFS
+_look() {
+    ( ELI_DIR="${T}/dev"; rm -f "${ELI_DIR:?}/"*; [[ -z "$1" ]] || touch "${ELI_DIR}/$1"; gpart() { echo "40 100 da0p3 freebsd-ufs (13G)"; }; geli() { [[ "$1" == dump ]]; }; zpool() { :; }
+      mount() { if [[ "$*" == -p ]]; then echo "${MOUNTED:-}"; fi; }; _probe_ufs() { echo -n "looks into $1 "; return 1; }; find_interrupted; echo "closed: $(closed_containers) mounted: $(_mounted_ufs)" )
+}
+assert_eq "closed: named" "looks into da0p3 closed: da0p3 mounted: " "$(_look '')"
+assert_eq "open: that one is looked into" "looks into da0p3.eli closed:  mounted: " "$(_look da0p3.eli)"
+assert_eq "open and mounted by somebody to look at it" "looks into da0p3.eli closed:  mounted: da0p3.eli at /media" "$(MOUNTED='/dev/da0p3.eli /media ufs ro 0 0' _look da0p3.eli)"
 
 echo ""
 echo "=== Results ==="

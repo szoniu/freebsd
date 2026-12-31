@@ -119,12 +119,16 @@ _emit_zfs_preamble() {
 # partition — so the boot partition MUST match the firmware: UEFI -> an `efi`
 # ESP, BIOS -> a `freebsd-boot` partition (for the gptboot bootcode), BIOS+UEFI
 # -> both. An efi-only layout is UNBOOTABLE on a pure-BIOS machine. 'auto' cannot
-# be resolved at generation time (no machdep.bootmethod here), so it falls back
+# be left to bsdinstall here, so it is what this machine has started with; without
 # to UEFI (the installer's first-class target); a BIOS box must set BOOT_TYPE=BIOS.
+_boot_type() {
+    if [[ "${BOOT_TYPE:-auto}" != "auto" ]]; then echo "${BOOT_TYPE}"; return 0; fi
+    if [[ "$(sysctl -n machdep.bootmethod 2>/dev/null || true)" == "BIOS" ]]; then echo "BIOS"; else echo "UEFI"; fi
+}
 _emit_ufs_preamble() {
     local swap_token="$1"
     local boot_part
-    case "${BOOT_TYPE:-auto}" in
+    case "$(_boot_type)" in
         BIOS)        boot_part="512k freebsd-boot" ;;
         BIOS+UEFI)   boot_part="512k freebsd-boot, ${ESP_SIZE_MIB}M efi" ;;
         UEFI|auto|*) boot_part="${ESP_SIZE_MIB}M efi" ;;
@@ -144,10 +148,9 @@ _emit_ufs_preamble() {
 # its name: a function of that name comes first. Everything after it (mount, extract, the
 # loader, fstab) goes on as it always does, with the encrypted names in the fstab.
 _emit_ufs_encryption() {
-    local swap_token="$1" boot="${BOOT_TYPE:-auto}"
-    if [[ "${boot}" == "auto" ]]; then boot="UEFI"; fi      # as in _emit_ufs_preamble
+    local swap_token="$1"
     printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q UFS_ELI_DIR=%q\n' \
-        "${TARGET_DISK}" "${boot}" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}" "${ELI_DIR}"
+        "${TARGET_DISK#/dev/}" "$(_boot_type)" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}" "${ELI_DIR}"
     cat <<'STEP'
 bsdinstall() {
 	if [ "$1" != scriptedpart ]; then command bsdinstall "$@"; return; fi
@@ -388,6 +391,11 @@ SETUP
 # disable its swap, unmount ${MOUNTPOINT}, clear stale GPT/ZFS labels. bsdinstall
 # auto-ZFS also gpart-destroys, but a half-finished previous run can leave an
 # imported pool / labels that make it fail — so we clean first. Idempotent.
+# _is_on_target <device or dataset> — On the disk that gets erased?
+_is_on_target() {
+    if [[ "$1" == /dev/* ]]; then [[ "$(_disk_of "$1")" == "${TARGET_DISK#/dev/}" ]]; else _pool_uses_target "${1%%/*}"; fi
+}
+
 # _pool_uses_target <imported pool> — Is one of its devices on the disk that gets erased?
 _pool_uses_target() {
     local dev
@@ -432,18 +440,23 @@ _choose_pool_name() {
 # The disk and the pool of this session: the settings in /tmp may say something else by now
 _BASE_SYSTEM_NOTE="base-system"
 
-# _note_base_system / _use_base_system — written after bsdinstall, read before the first mount
+# _note_base_system / _use_base_system — written after bsdinstall, read before the first
+# mount: the disk, the name of the pool and its number. A cable moved, and the name of the
+# disk belongs to another one.
 _note_base_system() {
-    ( umask 077; mkdir -p "${CHECKPOINT_DIR}"; printf '%s %s\n' "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME:--}" > "${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" )
+    local id="-"
+    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME}") || id="-"; fi
+    ( umask 077; mkdir -p "${CHECKPOINT_DIR}"; printf '%s %s %s\n' "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME:--}" "${id}" > "${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" )
 }
 _use_base_system() {
-    local note="${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" disk pool
+    local note="${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" disk pool id
     if [[ "${_KEEP_DISK}" == "1" || ! -s "${note}" ]]; then return 0; fi     # --resume has looked at the disk itself
-    read -r disk pool < "${note}" || true
+    read -r disk pool id < "${note}" || true
     if [[ "${disk}" != "${TARGET_DISK#/dev/}" ]]; then
         die "In this session the base system was installed on ${disk}, not on ${TARGET_DISK}. Nothing was changed. Start again and answer No to going on where it left off."
     fi
     if [[ "${pool}" != "-" ]]; then ZFS_POOL_NAME="${pool}"; export ZFS_POOL_NAME; fi
+    if [[ "${id}" =~ ^[0-9]+$ ]]; then RESUME_POOL_ID="${id}"; fi
 }
 
 bsdinstall_wipe_target() {
@@ -451,8 +464,16 @@ bsdinstall_wipe_target() {
         einfo "[DRY-RUN] would wipe ${TARGET_DISK} (export pool, gpart destroy, labelclear)"
         return 0
     fi
+    # Somebody may have another system there to look at it, and taking it away by force can
+    # cost what was not written yet
+    local dev there; there=$(_source_of "${MOUNTPOINT}")
+    if [[ -n "${there}" ]] && ! _is_on_target "${there}"; then
+        die "${there} is mounted at ${MOUNTPOINT}, and it is not on ${TARGET_DISK}. Unmount it and run the installer again. Nothing was changed."
+    fi
     einfo "Preparing ${TARGET_DISK} for install (wipe)..."
-    swapoff -a 2>/dev/null || true
+    for dev in $(swapinfo 2>/dev/null | awk 'NR > 1 { print $1 }' || true); do
+        if _is_on_target "${dev}"; then swapoff "${dev}" 2>/dev/null || true; fi
+    done
     # Only what is on this disk: a pool on another one can have the same name
     local pool
     for pool in $(zpool list -H -o name 2>/dev/null || true); do
@@ -471,6 +492,10 @@ bsdinstall_wipe_target() {
         zpool labelclear -f "/dev/${p}" 2>/dev/null || true
     done
     gpart destroy -F "${TARGET_DISK}" 2>/dev/null || true
+    # Without partitions the labels are on the disk itself
+    zpool labelclear -f "/dev/${TARGET_DISK#/dev/}" 2>/dev/null || true
+    if [[ -e "${ELI_DIR}/${TARGET_DISK#/dev/}.eli" ]]; then geli detach -f "/dev/${TARGET_DISK#/dev/}.eli" 2>/dev/null || true; fi
+    geli clear "/dev/${TARGET_DISK#/dev/}" 2>/dev/null || true
 }
 
 # remove_bsdinstall_script — The hashes in it are of no use once the installer ends
@@ -483,6 +508,7 @@ remove_bsdinstall_script() {
 # bsdinstall_run — wipe + execute the scripted install.
 bsdinstall_run() {
     _ask_geli_passphrase
+    bsdinstall_generate_script      # written again below; what is wrong with it has to show before the disk is erased
     bsdinstall_wipe_target
     # Only now: what is left has its name, whatever disks it was on
     _choose_pool_name
@@ -580,8 +606,11 @@ bsdinstall_mount_target() {
             elif geli dump "/dev/${root_part}" >/dev/null 2>&1; then
                 die "The new system on ${root_part} is encrypted and closed. Open it (geli attach ${root_part}) and run the installer again, in the same way as now."
             elif [[ "${GELI_ROOT:-0}" == "1" ]]; then
-                # Asked for with a version before 31.12.2026, which did not do it
-                ewarn "The disk is NOT encrypted, although the settings ask for it. To have it encrypted, install again."
+                # Asked for with a version before 31.12.2026, which did not do it, or asked for
+                # after the disk was made
+                if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The Disk Is NOT Encrypted" "The settings ask for an encrypted disk, and the base system on ${root_part} is NOT encrypted. That cannot be changed later, only by installing again.\n\nGo on without encryption?"; then
+                    die "The disk is NOT encrypted, although the settings ask for it. Install again, or set GELI_ROOT=0. Nothing was changed."
+                fi
                 GELI_ROOT=0; export GELI_ROOT
             fi
         fi
