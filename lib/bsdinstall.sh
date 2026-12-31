@@ -368,12 +368,13 @@ bsdinstall_mount_target() {
             fi
             _TARGET_MOUNTED=1
         else
-            _TARGET_MOUNTED=1     # only now: on the way out whatever is ours gets exported
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
             # By its number when --resume knows it: another disk can have a "zroot" too
             try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${RESUME_POOL_ID:-${pool}}"
+            # Only now: on the way out whatever is ours gets exported, by its name
+            _TARGET_MOUNTED=1
         fi
         # The root filesystem lives in the ACTIVE boot environment (e.g.
         # ${pool}/ROOT/default), which has canmount=noauto — neither `zpool

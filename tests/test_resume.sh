@@ -141,6 +141,7 @@ assert_eq "a link on the way there is not followed either" "No interrupted insta
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo secret > "${D}/secret"; ln -s "${D}/secret" "${D}/111/var/db/freebsd-installer/checkpoints/desktop"; echo x > "${D}/111/var/db/freebsd-installer/checkpoints/strange"
 assert_eq "of the checkpoints only the known names count, and no links" "done=bsdinstall,gpu" "$(_resume | grep -o 'done=[^ ]*')"
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+assert_eq "settings that do not name the disk: the one it was found on" "keep=1 disk=vtbd1" "$(_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; sed -i.bak /TARGET_DISK/d "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"; unset TARGET_DISK; _resume | cut -d' ' -f1-2)"
 assert_eq "settings that do not name the filesystem: the one it was found on" "ufs zfs" "$(
     _fs() { ( unset FS_PROFILE; resume_interrupted >/dev/null 2>&1; echo "${FS_PROFILE:-unset}" ); }
     _reset; _ufs da0p2 da0 "${STARTED}"; a=$(_fs); _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "${a} $(_fs)")"
@@ -170,7 +171,7 @@ _mount() {
     (
         : > "${T}/calls"; FS_PROFILE="$1" TARGET_DISK=da0 _KEEP_DISK=1 guid="$2" there="$3"
         if [[ "$1" == zfs ]]; then RESUME_POOL_ID=222; fi
-        zpool() { echo "zpool $*" >> "${T}/calls"; case "$1" in list) [[ "${guid}" != - ]] ;; get) if [[ "$*" == *guid* ]]; then echo "${guid}"; else echo zroot/ROOT/default; fi ;; import) guid=222 ;; esac; }
+        zpool() { echo "zpool $*" >> "${T}/calls"; case "$1" in list) [[ "${guid}" != - ]] ;; get) if [[ "$*" == *guid* ]]; then echo "${guid}"; else echo zroot/ROOT/default; fi ;; import) if [[ -n "${IMPORT_FAILS:-}" ]]; then return 1; fi; guid=222 ;; esac; }
         zfs() { echo "zfs $*" >> "${T}/calls"; }; fsck_ufs() { echo "fsck_ufs $*" >> "${T}/calls"; }
         _resolve_part_by_type() { if [[ "$1" == freebsd-ufs ]]; then echo da0p2; fi; }; RESUME_ROOT_PART="${PART:-}"
         mount() { if [[ $# -gt 0 && "$1" != -p ]]; then echo "mount $*" >> "${T}/calls"; elif [[ "${there}" != - ]]; then
@@ -188,6 +189,7 @@ assert_eq "somebody else's filesystem at the mount point: stops" "is mounted at"
 assert_eq "…and it is not unmounted on the way out" "ours=0" "$(cat "${T}/ours")"
 assert_eq "the target itself: goes on" "" "$(_mount zfs 222 zroot/ROOT/default)"
 assert_eq "…and that one is ours" "ours=1" "$(cat "${T}/ours")"
+assert_eq "the import failed: nothing is ours to export on the way out" "ours=0" "$(IMPORT_FAILS=1 _mount zfs - - >/dev/null; cat "${T}/ours")"
 assert_eq "UFS: checked, then mounted" "fsck_ufs -f,mount /dev/da0p2" "$(_mount ufs - -)"
 assert_eq "UFS: two on one disk, the one it was found on, not the first" "fsck_ufs -f,mount /dev/da0p5" "$(PART=da0p5 _mount ufs - -)"
 assert_eq "UFS: mounted already" "" "$(_mount ufs - /dev/da0p2)"
@@ -256,12 +258,12 @@ _finish() {
     (
         _reset; FS_PROFILE="$1" ZFS_POOL_NAME=zroot CHECKPOINT_DIR="${T}/mnt/var/db/freebsd-installer/checkpoints"; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${CHECKPOINT_DIR}"
         echo one > "${T}/mnt/etc/rc.conf"; echo db > "${T}/mnt/var/db/pkg/local.sqlite"; : > "${T}/order"; busy="${2:-}"
-        _seen() { echo "$1$([[ -f "${CHECKPOINT_DIR}/gpu" ]] && echo +mark)$([[ -f "${CHECKPOINT_DIR}/../state.tar" ]] && echo +state)" >> "${T}/order"; }
+        _seen() { echo "$1$([[ -f "${CHECKPOINT_DIR}/gpu" ]] && echo +mark)$(compgen -G "${CHECKPOINT_DIR}/../state*.tar" >/dev/null && echo +state)" >> "${T}/order"; }
         mount() { [[ -z "${busy}" ]] || return 1; _seen "$3"; }; zpool() { _seen "$*"; }; sync() { _seen sync; }; sleep() { :; }
         mkdir -p "${T}/bin"; cat > "${T}/bin/fsync" <<'SH'     # called by find, so it has to be a program
 #!/usr/bin/env bash
 seen="fsync:"; for f in etc/rc.conf var/db/pkg/local.sqlite var/db/pkg; do if [[ " $* " == *" ${T}/mnt/${f} "* ]]; then seen+="${f##*/},"; fi; done
-if [[ " $* " == *"/checkpoints/gpu "* ]]; then seen+="+mark"; fi; if [[ " $* " == *"/state.tar "* ]]; then seen+="+state"; fi
+if [[ " $* " == *"/checkpoints/gpu "* ]]; then seen+="+mark"; fi; if [[ " $* " == *"/state"*".tar "* ]]; then seen+="+state"; fi
 echo "${seen}" >> "${T}/order"
 SH
         chmod +x "${T}/bin/fsync"; PATH="${T}/bin:${PATH}"; export T PATH
@@ -278,7 +280,7 @@ echo "=== UFS after a power cut: back to the last finished phase ==="
 _reset; ( FS_PROFILE=ufs; mkdir -p "${T}/mnt/etc" "${T}/mnt/usr/local/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/boot"; umount() { :; }; mount() { :; }
     echo 'sshd_enable="YES"' > "${T}/mnt/etc/rc.conf"; echo good > "${T}/mnt/var/db/pkg/local.sqlite"; echo x > "${T}/mnt/boot/loader.conf"
     TARGET_DISK=da0; save_progress_on_target; checkpoint_set gpu ) >/dev/null 2>&1
-assert_eq "the copy has the hashes in it: for root only" "-rw-------" "$(command ls -l "${_kept}/state.tar" | cut -c1-10)"
+assert_eq "the copy has the hashes in it: for root only" "-rw-------" "$(command ls -l "${_kept}"/state*.tar | cut -c1-10)"
 : > "${T}/mnt/etc/rc.conf"; echo damaged > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; echo new > "${T}/mnt/etc/new"
 _state() { echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/var/db/pkg/local.sqlite") $(command ls "${T}/mnt/var/db/pkg" | wc -l | tr -d ' ')"; }
 ( FS_PROFILE=ufs _KEEP_DISK=0; restore_state ) >/dev/null 2>&1
@@ -292,7 +294,20 @@ mkdir "${T}/elsewhere"; echo keep > "${T}/elsewhere/file"; ln -s "${T}/elsewhere
 assert_eq "a link is removed, not what it leads to" "keep no" "$(cat "${T}/elsewhere/file") $([[ -L "${T}/mnt/etc/link" ]] && echo yes || echo no)"
 assert_eq "no copy could be made: a warning, the phase is still done, and no older copy to go back to" "0 marked none" "$(
     cp -a "${_kept}" "${T}/kept.bak"; ( FS_PROFILE=ufs CHECKPOINT_DIR="${_kept}/checkpoints"; mount() { :; }; tar() { return 1; }; checkpoint_set extras ) >/dev/null 2>&1; rc=$?
-    echo "${rc} $([[ -f "${_kept}/checkpoints/extras" ]] && echo marked) $([[ -e "${_kept}/state.tar" ]] && echo old || echo none)"; rm -rf "${_kept}"; mv "${T}/kept.bak" "${_kept}")"
+    echo "${rc} $([[ -f "${_kept}/checkpoints/extras" ]] && echo marked) $(compgen -G "${_kept}/state*" >/dev/null && echo old || echo none)"; rm -rf "${_kept}"; mv "${T}/kept.bak" "${_kept}")"
+# _broken <what happens to the copy> — is /etc still there after --resume?
+_broken() {
+    cp -a "${_kept}" "${T}/kept.bak"; echo mine > "${T}/mnt/etc/only-here"
+    ( cd "${_kept}"; eval "$1" ); ( set -Eeuo pipefail; shopt -s inherit_errexit; FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) > "${T}/out" 2>&1; local rc=$?
+    echo "${rc} $(cat "${T}/mnt/etc/only-here" 2>/dev/null || echo deleted) $(grep -o 'is damaged' "${T}/out" | head -1)"; rm -rf "${_kept}" "${T}/mnt/etc/only-here"; mv "${T}/kept.bak" "${_kept}"
+}
+assert_eq "a copy cut short: nothing is deleted because of it, and it says so" "0 mine is damaged" "$(_broken 'f=$(ls state*.tar); head -c 3000 "${f}" > x; cat x > "${f}"; rm x')"
+assert_eq "…the same with zeros in it" "0 mine is damaged" "$(_broken 'f=$(ls state*.tar); n=$(wc -c < "${f}"); head -c "${n}" /dev/zero > x; cat x > "${f}"; rm x')"
+assert_eq "…and with a link in its place" "0 mine is damaged" "$(_broken 'f=$(ls state*.tar); mv "${f}" ../moved.tar; ln -s ../moved.tar "${f}"')"
+assert_eq "a file that cannot be deleted does not end it" "0" "$(echo x > "${T}/mnt/etc/fixed"; ( set -Eeuo pipefail; FS_PROFILE=ufs _KEEP_DISK=1; rm() { [[ "$*" != *fixed* ]] && command rm "$@"; }; restore_state ) >/dev/null 2>&1; echo $?)"
+rm -f "${T}/mnt/etc/fixed"
+( FS_PROFILE=ufs; mount() { :; }; echo two > "${T}/mnt/etc/second"; save_state ) >/dev/null 2>&1
+assert_eq "one copy at a time" "1" "$(compgen -G "${_kept}/state*" | wc -l | tr -d ' ')"
 touch "${_kept}/checkpoints/finalize"; echo later > "${T}/mnt/etc/rc.conf"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "a system that is finished is not taken back" "later" "$(cat "${T}/mnt/etc/rc.conf")"
 assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"
@@ -305,6 +320,7 @@ assert_eq "its phases are marked in a directory of its own, deleted at the end" 
 assert_eq "…set up before anything is marked, taken away in the exit trap" "1 1" "$(sed -n '/^main()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c own_dry_run_dir) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_dry_run_dir)"
 
 echo "=== What stays behind ==="
+assert_eq "on UFS the hashes are gone for good only once that is written" "ro rw" "$(_reset; mkdir -p "${T}/mnt/var/db/freebsd-installer"; : > "${T}/order"; FS_PROFILE=ufs; mount() { echo "$3" >> "${T}/order"; }; sync() { :; }; forget_progress_on_target; paste -sd' ' "${T}/order")"
 # bectl keeps a copy of the system as it is at that moment, for good
 assert_eq "the baseline is made after the progress is gone, or it would keep the hashes" "forget_progress_on_target create_baseline_be chroot_teardown" \
     "$(sed -n '/^run_post_install()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -oE '^ *(forget_progress_on_target|create_baseline_be|chroot_teardown)' | tr -d ' ' | paste -sd' ' -)"

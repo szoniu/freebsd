@@ -54,17 +54,30 @@ make_it_last() {
 # What the phases change besides installing packages, and which packages there are
 readonly -a _STATE_PARTS=(etc usr/local/etc boot/loader.conf var/db/pkg/local.sqlite)
 
+# _state_file — The copy that is whole. Its checksum is its name: one rename and it is
+# there, and a copy that a power cut has damaged does not pass for a good one.
+_state_file() {
+    local f
+    for f in "${MOUNTPOINT}${RESUME_DIR_ON_TARGET}"/state-*.tar; do
+        if [[ -f "${f}" && ! -L "${f}" && "${f##*/}" == "state-$(_state_sum "${f}").tar" ]]; then echo "${f}"; return 0; fi
+    done
+    return 1
+}
+_state_sum() { cksum < "$1" | awk '{ print $1 "-" $2 }'; }
+
 # save_state — UFS only: a point to go back to. ZFS comes back in a consistent one by itself
 save_state() {
     if [[ "${DRY_RUN:-0}" == "1" || "${FS_PROFILE:-zfs}" == "zfs" ]]; then return 0; fi
-    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" part
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" part name
     local -a parts=()
     for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
     # The old one stays until the new one is whole. Password hashes: for root only.
-    if ! ( umask 077; tar -C "${MOUNTPOINT}" --exclude etc/resolv.conf -cf "${dir}/state.tar.new" "${parts[@]}" ) ||
-       ! mv -f "${dir}/state.tar.new" "${dir}/state.tar"; then
+    if ( umask 077; tar -C "${MOUNTPOINT}" --exclude etc/resolv.conf -cf "${dir}/new.tar" "${parts[@]}" ) &&
+       name="state-$(_state_sum "${dir}/new.tar").tar" && mv -f "${dir}/new.tar" "${dir}/${name}"; then
+        find "${dir}" -name 'state-*.tar' ! -name "${name}" -exec rm -f {} +
+    else
         # An older one would take back phases that are done
-        rm -f "${dir}/state.tar.new" "${dir}/state.tar"
+        rm -f "${dir}/new.tar" "${dir}"/state-*.tar
         ewarn "The state after this phase could not be kept (is the disk full?). It matters only if the power goes now."
     fi
 }
@@ -72,18 +85,25 @@ save_state() {
 # restore_state — The other half, for --resume. Packages of the phase that was cut off are
 # unknown again, so it installs all of them anew, over whatever half of them is there.
 restore_state() {
-    local tar="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}/state.tar"
-    if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || ! -s "${tar}" ]]; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" ]]; then return 0; fi
     # Every phase is done, and the system may have been in use since
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file
+    if ! compgen -G "${dir}/state-*.tar" >/dev/null; then return 0; fi
+    # What is in it is listed before anything is deleted for not being in it
+    if ! tar=$(_state_file) || ! tar -tf "${tar}" > "${dir}/then"; then
+        rm -f "${dir}/then"
+        ewarn "The copy of the state after the last finished phase is damaged. Going on with what is there."
+        return 0
+    fi
     # What the phase that was cut off has added. A file of settings that is there stays as
     # it is when its package is installed again, also when it is empty.
-    local file
-    ( cd "${MOUNTPOINT}" && find etc usr/local/etc -xdev \( -type f -o -type l \) 2>/dev/null ) | sort > "${tar%.tar}.now" || true
-    tar -tf "${tar}" | sort | comm -13 - "${tar%.tar}.now" | while IFS= read -r file; do
-        if [[ "${file}" != "etc/resolv.conf" ]]; then rm -f "${MOUNTPOINT}/${file}"; fi
+    ( cd "${MOUNTPOINT}" && find etc usr/local/etc -xdev \( -type f -o -type l \) 2>/dev/null ) > "${dir}/now" || true
+    LC_ALL=C sort -o "${dir}/then" "${dir}/then"
+    LC_ALL=C sort "${dir}/now" | LC_ALL=C comm -13 "${dir}/then" - | while IFS= read -r file; do
+        if [[ "${file}" != "etc/resolv.conf" ]]; then rm -f "${MOUNTPOINT}/${file}" || ewarn "Left as it is: /${file}"; fi
     done
-    rm -f "${tar%.tar}.now"
+    rm -f "${dir}/then" "${dir}/now"
     # Left by the damaged database, and it would be applied to the good one
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite-"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
@@ -94,7 +114,7 @@ restore_state() {
 forget_progress_on_target() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     rm -rf "${MOUNTPOINT:?}${RESUME_DIR_ON_TARGET:?}"
-    sync
+    make_it_last
 }
 
 # --- A look at the disks ------------------------------------------------------
@@ -312,8 +332,8 @@ resume_interrupted() {
     if [[ "${disk}" == "-" ]]; then
         die "It cannot be told which disk the interrupted installation (${what}) is on. Nothing was changed."
     fi
-    if [[ "${TARGET_DISK#/dev/}" != "${disk}" ]]; then
-        ewarn "The disk that was ${TARGET_DISK} is ${disk} now"
+    if [[ "${TARGET_DISK:-}" != "${disk}" && "${TARGET_DISK:-}" != "/dev/${disk}" ]]; then
+        if [[ -n "${TARGET_DISK:-}" ]]; then ewarn "The disk that was ${TARGET_DISK} is ${disk} now"; fi
         TARGET_DISK="${disk}"
         export TARGET_DISK
     fi
