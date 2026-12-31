@@ -242,7 +242,7 @@ assert_eq "a number that is ours, somebody else's by now, or nobody's" "keep=1 k
     ps() { echo "vim notes"; }; echo "${PPID}" > "${T}/pid"; _resume | cut -d' ' -f1 | tr '\n' ' '; echo 999999999 > "${T}/pid"; _resume | cut -d' ' -f1)"
 assert_eq "the same files, but nothing is mounted there: not a system" "No interrupted installation" "$(_resume | cut -c1-27)"
 _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; printf "TARGET_DISK='da7'\n" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
-assert_eq "stopped before the first mount: nothing says for certain which disk that was" "No interrupted installation" "$(_resume | cut -c1-27)"
+assert_eq "stopped before the first mount: --install goes on with that, not this" "The base system was installed in this session, and then never mounted. Go on with ./install.sh --install" "$(_resume | cut -c1-104)"
 chmod 777 "${CHECKPOINT_DIR}"
 assert_eq "checkpoints that anybody could have made are not used" "no" "$(is_own_dir "${CHECKPOINT_DIR}" && echo yes || echo no)"
 
@@ -270,6 +270,7 @@ _phases() {
         _KEEP_DISK="$1"; _reset; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/gpu"
         validate_config() { :; }; maybe_exec() { :; }; dialog_yesno() { echo QUESTION; return 1; }
         may_be_erased() { :; }      # tests/test_refusal.sh
+        NON_INTERACTIVE=0; _target_is_there() { :; }      # tests/test_interrupted.sh
         for f in preflight_checks bsdinstall_run gpu_install desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize; do eval "${f}() { echo ${f}; }"; done
         bsdinstall_mount_target() { echo mount; }; TARGET_DISK=da0
         screen_progress 2>/dev/null | paste -sd' ' -
@@ -428,7 +429,7 @@ echo "=== \"Go on where it stopped?\" in the same session ==="
 # _again <answer: 0 yes, 1 no, 128 Esc> — what is left of the progress, and whether the phases start
 _again() {
     ( _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; source "${SCRIPT_DIR}/tui/progress.sh"; _KEEP_DISK=0 answer="$1"
-      may_be_erased() { :; }      # tests/test_refusal.sh
+      may_be_erased() { :; }; NON_INTERACTIVE=0      # tests/test_refusal.sh
       validate_config() { :; }; dialog_yesno() { return "${answer}"; }; _run_phase() { if [[ "$1" == bsdinstall ]]; then echo -n "$([[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skip || echo wipe) "; fi; }
       screen_progress 2>/dev/null ) || echo -n "stops "
     [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo kept || echo gone
@@ -467,7 +468,7 @@ _out=$(cd "${T}" && bash -c 'dir="$1"; T="$2"; shift 2
 assert_eq "the pool that was looked at is let go, the copy with the hashes deleted" "zpool export -f look_1|no hashes" "${_out}"
 # _strangers <mode> [owner] — do checkpoints in /tmp that anybody could have made count?
 _strangers() {
-    ( _reset; mkdir -m "$1" "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; _KEEP_DISK=0; owner="${2:-}"; validate_config() { :; }; dialog_yesno() { echo -n "asked "; return 0; }
+    ( _reset; mkdir -m "$1" "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; _KEEP_DISK=0 NON_INTERACTIVE=0; owner="${2:-}"; validate_config() { :; }; dialog_yesno() { echo -n "asked "; return 0; }
       if [[ -n "${owner}" ]]; then command() { if [[ "$1" == ls ]]; then builtin command "$@" | sed "s/ $(id -u) / ${owner} /"; else builtin command "$@"; fi; }; fi
       _run_phase() { if [[ "$1" == bsdinstall ]]; then [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skipped || echo "not skipped"; fi; }; screen_progress 2>/dev/null )
 }

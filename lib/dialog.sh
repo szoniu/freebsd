@@ -461,7 +461,7 @@ dialog_menu() {
             local _pick=""
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
-                read -r _pick </dev/tty || true
+                read -r _pick </dev/tty || return 1
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
@@ -559,7 +559,7 @@ dialog_radiolist() {
             local _pick=""
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
-                read -r _pick </dev/tty || true
+                read -r _pick </dev/tty || return 1
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
@@ -668,7 +668,7 @@ dialog_checklist() {
             done
             printf '  Enter numbers (comma/space-separated), or Enter for defaults: ' >/dev/tty
             local _picks=""
-            read -r _picks </dev/tty || true
+            read -r _picks </dev/tty || return 1
             local -a selected_tags=()
             if [[ -z "${_picks}" ]]; then
                 # Use defaults (preselected)

@@ -117,6 +117,11 @@ readonly -a CHECKPOINTS=(
 # skip cannot jump past something the summary then rejects.
 readonly -a ACCOUNT_VARS=(USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
 
+# What the base system is made with. Going on with one that is there, these are its settings,
+# whatever was typed since (_use_base_settings).
+readonly -a BASE_VARS=(FS_PROFILE GELI_ROOT BOOT_TYPE SWAP_TYPE SWAP_SIZE_MIB SWAP_ENCRYPTION HOSTNAME TIMEZONE KEYMAP
+    LOCALE LOCALE_CLASS USERNAME FULLNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH USER_GROUPS PRIV_TOOL PKG_BRANCH)
+
 # --- Configuration variable names (for save/load) ---
 readonly -a CONFIG_VARS=(
     # --- target / disk / filesystem ---
@@ -124,7 +129,7 @@ readonly -a CONFIG_VARS=(
     FS_PROFILE              # zfs | ufs
     PARTITION_SCHEME        # auto (the whole disk; anything else is refused)
     ZFS_POOL_NAME           # zroot
-    ZFS_VDEV_TYPE           # stripe|mirror|raid10|raidz1..3
+    ZFS_VDEV_TYPE           # stripe (one disk; anything else is refused)
     ZFS_POOL_OPTS           # "-O compression=lz4 -O atime=off" (set explicitly)
     BOOT_TYPE               # UEFI | BIOS | BIOS+UEFI | auto (machdep.bootmethod)
     # --- encryption / swap ---

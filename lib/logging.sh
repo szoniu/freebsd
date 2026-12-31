@@ -11,7 +11,8 @@ _log() {
     timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
 
     # Log to file (no colors)
-    echo "[${timestamp}] [${level}] ${msg}" >> "${LOG_FILE}" 2>/dev/null
+    # A full /tmp is no reason to stop in the middle of a phase
+    { echo "[${timestamp}] [${level}] ${msg}" >> "${LOG_FILE}"; } 2>/dev/null || true
 
     # Log to stderr (with colors if terminal)
     if [[ -t 2 ]]; then
@@ -65,9 +66,24 @@ die_trace() {
     exit 1
 }
 
-# Initialize log file
+# init_logging — A new log. The one before it is kept: it says why the last run stopped.
+#
+# /tmp is open to everybody: the name can be a link to a file that matters, and it was
+# emptied. Another installer that is running goes on writing to its own.
 init_logging() {
     mkdir -p "$(dirname "${LOG_FILE}")"
-    : > "${LOG_FILE}"
+    if [[ -n "$(_other_installer)" ]]; then
+        LOG_FILE="${LOG_FILE}.$$"
+    elif [[ -s "${LOG_FILE}" || -L "${LOG_FILE}" ]]; then
+        rm -f "${LOG_FILE}.old"
+        mv -f "${LOG_FILE}" "${LOG_FILE}.old"
+    fi
+    rm -f "${LOG_FILE}"
+    # noclobber: not one that somebody has put there in between
+    if ! ( umask 077; set -C; : > "${LOG_FILE}" ) 2>/dev/null; then
+        echo "The log ${LOG_FILE} cannot be written" >&2
+        exit 1
+    fi
     einfo "Logging to ${LOG_FILE}"
+    if [[ -f "${LOG_FILE}.old" ]]; then einfo "The log of the run before this one: ${LOG_FILE}.old"; fi
 }

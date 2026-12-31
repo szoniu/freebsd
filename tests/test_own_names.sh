@@ -36,8 +36,25 @@ assert_eq() {
 # partitions, and its fstab
 cat > "${ZFSBOOT_PROG}" <<'SH'
 #!/bin/sh
+dialog_menu_layout() { echo asked >> "${CALLS}"; [ -z "${WRONG_LAYOUT:-}" ]; }
 disk=$ZFSBOOT_DISKS index=0 align_small="-a 4k" align_big="-a 1m"
 f_eval_catch() { "$@" || exit 1; }
+f_show_err() { read -r key; }
+f_dialog_title() { :; }
+msg_install=Install msg_zfs_configuration=ZFS
+f_dialog_title "$msg_zfs_configuration"
+while :; do
+	case ">>> $msg_install" in
+	">>> $msg_install")
+		if [ -n "${TOO_SMALL:-}" ]; then
+				f_show_err "%s is too small" "$disk"
+				continue
+		fi
+		dialog_menu_layout || continue
+		break # to success
+		;;
+	esac
+done
 	zpool list -Ho name | while read z_name; do
 		f_eval_catch zpool export -f $z_name
 	done
@@ -95,7 +112,7 @@ _run() {
       BSDINSTALL_SCRIPT="${T}/script"; bsdinstall_generate_script >/dev/null 2>&1
       sed '/^#!\/bin\/sh/,$d; s/ OWN_ID=[0-9a-f]* / OWN_ID=ID /' "${T}/script" | sed "s|^OWN_DEV=/dev |OWN_DEV=${T}/dev |" > "${T}/preamble"
       PATH="${T}/bin:${PATH}" PATH_FSTAB="${T}/etc/fstab" BSDINSTALL_TMPBOOT="${T}/boot" \
-        sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
+        timeout 20 sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
 }
 _fstab() { awk '{ print $1 }' "${T}/etc/fstab" | paste -sd' ' -; }
 # _is <name in the fstab> — the partition behind it
@@ -112,6 +129,9 @@ assert_eq "the copy of zfsboot is not left behind" "" "$(find "${T}/tmp" -name '
 assert_eq "…the one of the system is as it was" "0" "$(grep -c -- '-ID' "${ZFSBOOT_PROG}")"
 assert_eq "the rest is up to bsdinstall" "bsdinstall mount" "$(grep '^bsdinstall' "${CALLS}" | paste -sd' ' -)"
 assert_eq "zfsboot fails: it stops, and no copy is left either" "stopped" "$(sed -i.old 's|^disk=|exit 3; disk=|' "${ZFSBOOT_PROG}"; _run FS_PROFILE=zfs; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}"; find "${T}/tmp" -name 'zfsboot*' | paste -sd' ' -)"
+# It started over for ever, or waited for a key, also with nobody there
+assert_eq "something is wrong with the layout: it ends" "stopped 1" "$(export WRONG_LAYOUT=1; _run FS_PROFILE=zfs) $(grep -c asked "${CALLS}")"
+assert_eq "a message is printed, and nobody has to press a key" "da1 is too small stopped" "$(export TOO_SMALL=1; _run FS_PROFILE=zfs | sed 's/^zfsboot: //' | paste -sd' ' -)"
 assert_eq "what is left in the environment does not count" "done /dev/gpt/efiboot-ID" "$(UFS_STEP='echo TAKEN' OWN_DEV=/nowhere _run FS_PROFILE=ufs | paste -sd' ' -) $(_fstab | cut -d' ' -f1)"
 _run 'FS_PROFILE=zfs SWAP_ENCRYPTION=1' >/dev/null
 assert_eq "encrypted swap" "/dev/gpt/efiboot0-ID /dev/gpt/swap-ID.eli" "$(_fstab)"

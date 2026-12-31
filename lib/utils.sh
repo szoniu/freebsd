@@ -2,6 +2,18 @@
 # utils.sh — Utility functions: try (interactive recovery), countdown, dependency checks
 source "${LIB_DIR}/protection.sh"
 
+# _has_terminal — Is there somebody who can be asked?
+_has_terminal() { { : < /dev/tty; } 2>/dev/null; }
+
+# Steps that somebody chose to go on without. The phase they are in is not marked as done,
+# and the last window names them.
+_SKIPPED_STEPS=()
+
+# must — try, for a step nothing after it can do without: "continue" is not offered. It led
+# to "Installation complete" on a disk without a loader, and to phases that wrote to the
+# medium because nothing was mounted at /mnt.
+must() { local _TRY_MUST=1; try "$@"; }
+
 # try — Execute a command with interactive recovery on failure
 # Usage: try "description" command [args...]
 try() {
@@ -44,6 +56,10 @@ try() {
         if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
             die "Non-interactive mode — aborting on failure: ${desc}"
         fi
+        # Started with nohup or from a script: the menu would ask nobody, without an end
+        if ! _has_terminal; then
+            die "There is no terminal to ask what to do now — stopped at: ${desc}. Put it right and run --resume."
+        fi
 
         # Restore stderr for dialog UI if it was redirected (fd 4 saved by screen_progress)
         local _stderr_redirected=0
@@ -52,61 +68,70 @@ try() {
             _stderr_redirected=1
         fi
 
+        # Back to the menu after a look at the log or a repair in the shell: running the
+        # command again is a choice of its own, and for bsdinstall it erases the disk
         local choice
-
-        if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
-            # Full dialog UI available
-            choice=$(dialog_menu "Command Failed: ${desc}" \
-                "retry"    "Retry the command" \
-                "shell"    "Drop to a shell (type 'exit' to return)" \
-                "continue" "Skip this step and continue" \
-                "log"      "View last 50 lines of log" \
-                "abort"    "Abort installation") || choice="abort"
-        else
-            # No dialog (e.g. inside chroot) — simple text menu
-            echo "" >&2
-            echo "=== FAILED: ${desc} ===" >&2
-            echo "  (r)etry  | (s)hell  | (c)ontinue  | (a)bort" >&2
-            local _reply=""
-            read -r -p "Choice [r/s/c/a]: " _reply < /dev/tty || _reply="a"
-            case "${_reply}" in
-                r*) choice="retry" ;;
-                s*) choice="shell" ;;
-                c*) choice="continue" ;;
-                *)  choice="abort" ;;
+        while true; do
+            choice=$(_ask_after_failure "${desc}") || choice="abort"
+            case "${choice}" in
+                shell)
+                    ewarn "Dropping to shell. Type 'exit' to return to installer."
+                    PS1="(freebsd-installer rescue) \w \$ " bash --norc --noprofile || true
+                    ;;
+                log)
+                    local _tmplog
+                    if _tmplog=$(mktemp); then
+                        tail -50 "${LOG_FILE}" > "${_tmplog}" 2>/dev/null || true
+                        dialog_textbox "Log (last 50 lines)" "${_tmplog}" || true
+                        rm -f "${_tmplog}" 2>/dev/null
+                    fi
+                    ;;
+                *) break ;;
             esac
-        fi
+        done
+        if [[ ${_stderr_redirected} -eq 1 ]]; then exec 2>>"${LOG_FILE}"; fi
 
         case "${choice}" in
             retry)
                 ewarn "Retrying: ${desc}"
-                [[ ${_stderr_redirected} -eq 1 ]] && exec 2>>"${LOG_FILE}"
-                continue
-                ;;
-            shell)
-                ewarn "Dropping to shell. Type 'exit' to return to installer."
-                PS1="(freebsd-installer rescue) \w \$ " bash --norc --noprofile || true
-                [[ ${_stderr_redirected} -eq 1 ]] && exec 2>>"${LOG_FILE}"
-                continue
                 ;;
             continue)
                 ewarn "Skipping: ${desc} (user chose to continue)"
-                [[ ${_stderr_redirected} -eq 1 ]] && exec 2>>"${LOG_FILE}"
+                _SKIPPED_STEPS+=("${desc}")
                 return 0
                 ;;
-            log)
-                local _tmplog
-                _tmplog=$(mktemp) && tail -50 "${LOG_FILE}" > "${_tmplog}" 2>/dev/null
-                dialog_textbox "Log (last 50 lines)" "${_tmplog}" || true
-                rm -f "${_tmplog}" 2>/dev/null
-                [[ ${_stderr_redirected} -eq 1 ]] && exec 2>>"${LOG_FILE}"
-                continue
-                ;;
-            abort)
+            *)
                 die "Aborted by user after failure: ${desc}"
                 ;;
         esac
     done
+}
+
+# _ask_after_failure <description> — The menu; prints what was chosen
+_ask_after_failure() {
+    local -a items=(
+        "retry"    "Retry the command"
+        "shell"    "Drop to a shell (type 'exit' to return to this menu)"
+        "continue" "Skip this step and continue"
+        "log"      "View last 50 lines of log"
+        "abort"    "Abort installation"
+    )
+    if [[ "${_TRY_MUST:-0}" == "1" ]]; then unset 'items[4]' 'items[5]'; items=("${items[@]}"); fi
+    if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
+        dialog_menu "Command Failed: $1" "${items[@]}"
+        return
+    fi
+
+    # No dialog (e.g. inside chroot) — simple text menu
+    local reply="" n
+    echo "" >&2
+    echo "=== FAILED: $1 ===" >&2
+    for (( n = 0; n < ${#items[@]}; n += 2 )); do echo "  ${items[n]} — ${items[n+1]}" >&2; done
+    read -r -p "Choice (first letter): " reply < /dev/tty || return 1
+    for (( n = 0; n < ${#items[@]}; n += 2 )); do
+        if [[ -n "${reply}" && "${items[n]}" == "${reply}"* ]]; then echo "${items[n]}"; return 0; fi
+    done
+    return 1
 }
 
 # countdown — Display a countdown timer
