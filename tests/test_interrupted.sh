@@ -104,14 +104,15 @@ assert_eq "a full disk does not end the installer" "goes on" "$( ( set -Eeuo pip
 echo "=== The settings of the base system that is there ==="
 # _again <settings typed now> — what counts after "go on", and what is said
 _again() {
-    ( rm -rf "${CHECKPOINT_DIR}"; mkdir -m 700 "${CHECKPOINT_DIR}"; _KEEP_DISK=0; TARGET_DISK=da0 FS_PROFILE=zfs HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$first' USER_PASSWORD_HASH='$6$a$u' DESKTOP_TYPE=none
+    ( rm -rf "${CHECKPOINT_DIR}"; mkdir -m 700 "${CHECKPOINT_DIR}"; _KEEP_DISK=0; TARGET_DISK=da0 FS_PROFILE=zfs HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$first' USER_PASSWORD_HASH='$6$a$u' DESKTOP_TYPE=none; unset GELI_ROOT
       _id_of_pool_on() { echo 7; }; _note_base_system 2>/dev/null; touch "${CHECKPOINT_DIR}/bsdinstall"
       eval "$1"; validate_config() { :; }; _run_phase() { :; }; dialog_yesno() { echo "asks: $1"; if [[ "$1" == The* ]]; then echo -e "$2" > "${T}/said"; return "${YES:-0}"; fi; }; : > "${T}/said"
-      screen_progress 2>/dev/null; echo "${FS_PROFILE} ${HOSTNAME} ${USERNAME} ${ROOT_PASSWORD_HASH} ${DESKTOP_TYPE}" ) || echo stops
+      screen_progress 2>/dev/null; echo "${FS_PROFILE} ${HOSTNAME} ${USERNAME} ${ROOT_PASSWORD_HASH} ${DESKTOP_TYPE}"; if [[ -n "${ALSO:-}" ]]; then echo "${!ALSO:-not set}"; fi ) || echo stops
 }
 assert_eq "the same: only one question" "asks: Resume installation|zfs box jan \$6\$a\$first none" "$(_again : | paste -sd'|' -)"
 assert_eq "others: the first ones count, and it says so" "asks: Resume installation|asks: The First Settings Count|zfs box jan \$6\$a\$first none" "$(_again 'FS_PROFILE=ufs HOSTNAME=new USERNAME=ewa ROOT_PASSWORD_HASH=\$6\$a\$second' | paste -sd'|' -)"
 assert_eq "…every one of them, but no hash" "4 0" "$(grep -cE 'FS_PROFILE: zfs|HOSTNAME: box|USERNAME: jan|password of root' "${T}/said") $(grep -c '\$6\$' "${T}/said")"
+assert_eq "one that was not set then: encryption asked for now is not taken for done" "not set 1" "$(_again 'GELI_ROOT=1; ALSO=GELI_ROOT' | tail -1 | grep -o 'not set') $(grep -c 'GELI_ROOT: not set' "${T}/said")"
 assert_eq "…not wanted: stops" "stops" "$(YES=1 _again 'USERNAME=ewa' | tail -1)"
 assert_eq "what comes after the base system can still be changed" "zfs box jan \$6\$a\$first kde" "$(_again 'DESKTOP_TYPE=kde' | tail -1)"
 assert_eq "unattended: goes on without a question, with the first ones" "zfs box jan \$6\$a\$first none" "$(NON_INTERACTIVE=1 _again 'USERNAME=ewa')"

@@ -534,6 +534,9 @@ _use_base_settings() {
     if [[ "${_KEEP_DISK}" == "1" || ! -s "${file}" ]]; then return 0; fi
     local -A typed=()
     for var in "${CONFIG_VARS[@]}"; do typed["${var}"]="${!var:-}"; done
+    # What was not set then is not in the file. Left as it is now, the installer would say
+    # that the disk is encrypted, and it is not.
+    unset "${BASE_VARS[@]}"
     config_load "${file}" || die "The settings of the base system cannot be read. Nothing was changed. Start again and answer No to going on where it left off."
     for var in "${CONFIG_VARS[@]}"; do
         if [[ " ${BASE_VARS[*]} " != *" ${var} "* ]]; then
@@ -542,7 +545,7 @@ _use_base_settings() {
             case "${var}" in
                 ROOT_PASSWORD_HASH) changed+="  the password of root: the first one\\n" ;;
                 USER_PASSWORD_HASH) changed+="  the password of the user: the first one\\n" ;;
-                *)                  changed+="  ${var}: ${!var:-(empty)}\\n" ;;
+                *)                  changed+="  ${var}: ${!var:-not set}\\n" ;;
             esac
         fi
         # shellcheck disable=SC2163  # the variable of that name
