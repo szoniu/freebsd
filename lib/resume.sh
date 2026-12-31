@@ -226,5 +226,7 @@ resume_interrupted() {
         export TARGET_DISK
     fi
     _KEEP_DISK=1
-    einfo "Resuming the installation on ${TARGET_DISK}: $(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -) done"
+    # Not which phases are done: a pool imported read-only does not show what was still in
+    # its log when the power went. Mounted for writing it does.
+    einfo "Resuming the installation on ${TARGET_DISK}"
 }
