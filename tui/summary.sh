@@ -56,8 +56,8 @@ screen_summary() {
             summary+="Encryption:   GELI, bsdinstall asks for the passphrase (verify boot-unlock on this HW)\n"
         else
             summary+="Encryption:   GELI; the passphrase is asked for next (verify boot-unlock on this HW)\n"
-            [[ "${SWAP_TYPE:-none}" == "partition" ]] && summary+="              the swap is encrypted with it\n"
         fi
+        if [[ "${SWAP_TYPE:-none}" == "partition" ]]; then summary+="              the swap is encrypted with it\n"; fi
     else
         summary+="Encryption:   none (root not encrypted)\n"
     fi

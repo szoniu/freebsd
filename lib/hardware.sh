@@ -391,20 +391,18 @@ disk_refusal() {
         echo "${disk} is the disk this installer runs from."
         return 0
     fi
-    for other in $(_all_disks); do
-        if [[ "${other}" == "${disk}" ]]; then continue; fi
-        # zfsboot gives this label to the boot partition of every disk, and then formats the
-        # one that goes by it: the first one, which is that of the other disk
-        if [[ "$(_whole_disk gpt/efiboot0)" == "${other}" ]] || _tables_on "${other}" -l | awk '$4 == "efiboot0" { found = 1 } END { exit !found }'; then
-            echo "The boot partition of another disk, ${other}, is called efiboot0. This version of the installer would format that one instead of the one on ${disk}, and neither disk would start. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
-            return 0
-        fi
-        # The new system finds its swap by the name of the disk, and that can change
-        if [[ "${medium}" != *" ${other} "* ]] && _tables_on "${other}" | awk '$4 ~ /^freebsd/ { found = 1 } END { exit !found }'; then
-            echo "There is a FreeBSD on another disk, ${other}. This version of the installer cannot tell the two apart safely. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
-            return 0
-        fi
-    done
+    # The zfsboot of 15.1 gets labels of our own (own_zfsboot in lib/bsdinstall.sh). One that is
+    # written in another way would format the partition that goes by efiboot0: the first one,
+    # which is that of the other disk.
+    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]] && ! zfsboot_takes_names; then
+        for other in $(_all_disks); do
+            if [[ "${other}" == "${disk}" ]]; then continue; fi
+            if [[ "$(_whole_disk gpt/efiboot0)" == "${other}" ]] || _tables_on "${other}" -l | awk '$4 == "efiboot0" { found = 1 } END { exit !found }'; then
+                echo "The boot partition of another disk, ${other}, is called efiboot0, and the zfsboot of this FreeBSD is not the one this installer knows: it could format that one instead of the one on ${disk}. Disconnect ${other} and run the installer again."
+                return 0
+            fi
+        done
+    fi
 }
 
 # disk_is_blank <disk> — No partitions, and nothing but zeros at both ends. LUKS, LVM and

@@ -77,6 +77,7 @@ bsdinstall_generate_script() {
         else
             _emit_ufs_preamble "${swap_token}"
         fi
+        _emit_partition_step "${swap_token}"
 
         # root password hash (pw -H 0; ROOTPASS_ENC wins over ROOTPASS_PLAIN)
         [[ -n "${ROOT_PASSWORD_HASH:-}" ]] && printf 'export ROOTPASS_ENC=%q\n' "${ROOT_PASSWORD_HASH}"
@@ -137,44 +138,104 @@ _emit_ufs_preamble() {
     [[ "${swap_token}" != "0" ]] && parts+=", ${swap_token} freebsd-swap"
     parts+=", auto freebsd-ufs /"
     printf 'PARTITIONS="%s GPT { %s }"\n' "${TARGET_DISK}" "${parts}"
-    if [[ "${GELI_ROOT:-0}" == "1" || ( "${SWAP_ENCRYPTION:-0}" == "1" && "${swap_token}" != "0" ) ]]; then
-        _emit_ufs_encryption "${swap_token}"
-    fi
 }
 
-# _emit_ufs_encryption — PARTITIONS has no words for GELI, so that one step is done here
-#
-# bsdinstall reads this part of the script into its own shell and then calls the step by
-# its name: a function of that name comes first. Everything after it (mount, extract, the
-# loader, fstab) goes on as it always does, with the encrypted names in the fstab.
-_emit_ufs_encryption() {
-    local swap_token="$1"
-    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q\n' \
-        "${TARGET_DISK#/dev/}" "$(_boot_type)" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}"
-    cat <<'STEP'
-bsdinstall() {
-	if [ "$1" != scriptedpart ]; then command bsdinstall "$@"; return; fi
-	if [ "$UFS_GELI" = 1 ]; then ufs_encrypted_part; else command bsdinstall "$@"; fi
-	# .eli: a new key at every start, nobody has to type one. Next to an encrypted root a
-	# swap in the clear would give away what is in memory, its key included.
-	sed '/^[^[:space:]]*\.eli[[:space:]]/!s|^\([^[:space:]]*\)\([[:space:]].*[[:space:]]swap[[:space:]]\)|\1.eli\2|' "$PATH_FSTAB" > "$PATH_FSTAB.new"
-	mv "$PATH_FSTAB.new" "$PATH_FSTAB"
-	mkdir -p "$BSDINSTALL_TMPBOOT"
-	echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
-	echo 'aesni_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.aesni"
+# zfsboot_takes_names — Is the one of this system written as own_zfsboot below expects it?
+: "${ZFSBOOT_PROG:=/usr/libexec/bsdinstall/zfsboot}"
+zfsboot_takes_names() {
+    [[ "$(grep -c 'efiboot\$index efi ' "${ZFSBOOT_PROG}" 2>/dev/null || true)" == "1" &&
+       "$(grep -c '^[[:space:]]*efibootpart="/dev/gpt/efiboot\$index"$' "${ZFSBOOT_PROG}" 2>/dev/null || true)" == "1" ]]
 }
+
+# _emit_partition_step — What bsdinstall leaves out when it makes the partitions
+#
+# bsdinstall reads this part of the script into its own shell and then calls each step by its
+# name: a function of that name comes first. Everything after it (mount, extract, the loader)
+# goes on as it always does.
+#
+# Names nobody else has: zfsboot gives the same labels to every disk and then goes by them.
+# Next to another FreeBSD /dev/gpt/efiboot0 was the boot partition of THAT disk, and that one
+# got formatted. And the swap, with UFS the root as well, was in the fstab by the name of the
+# disk (nda0p3): one more disk in the machine, the name moved on, and the swap was written
+# over somebody's data.
+#
+# Encryption for UFS: PARTITIONS has no words for GELI, so that step is done here.
+_emit_partition_step() {
+    local swap_token="$1" swap_eli=0
+    # Next to an encrypted root a swap in the clear would give away what is in memory, its key included
+    if [[ "${GELI_ROOT:-0}" == "1" || "${SWAP_ENCRYPTION:-0}" == "1" ]]; then swap_eli=1; fi
+    printf 'OWN_ID=%s OWN_DISK=%q OWN_SWAP_ELI=%s OWN_ZFSBOOT=%q\n' \
+        "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" "${TARGET_DISK#/dev/}" "${swap_eli}" "${ZFSBOOT_PROG}"
+    cat <<'STEP'
+: "${OWN_DEV:=/dev}"
+bsdinstall() {
+	case "$1" in
+	zfsboot)      own_zfsboot ;;
+	scriptedpart) ${UFS_STEP:-command bsdinstall} "$@" ;;
+	*)            command bsdinstall "$@"; return ;;
+	esac
+	own_names
+}
+# own_zfsboot - the zfsboot of this system, with a label for every partition that is ours only
+own_zfsboot() {
+	own=$(mktemp "$TMPDIR/zfsboot.XXXXXX")
+	sed -E "s/[a-z]+[$]index/&-$OWN_ID/g" "$OWN_ZFSBOOT" > "$own"
+	sh "$own" 2>&1
+	rm -f "$own"
+}
+# own_names - no name of a disk in the fstab
+own_names() {
+	for dev in $(awk -v d="/dev/${OWN_DISK}p" 'index($1, d) == 1 { print $1 }' "$PATH_FSTAB"); do
+		part=${dev#/dev/} eli=""
+		case "$part" in *.eli) part=${part%.eli} eli=.eli ;; esac
+		case "$(awk -v d="$dev" '$1 == d { print $2, $3 }' "$PATH_FSTAB")" in
+		"/ ufs")
+			# Of the filesystem, not of the partition: encrypted, that is opened by the
+			# loader, under whatever name comes first
+			name=ufs/root$OWN_ID eli=""
+			tunefs -L "root$OWN_ID" "$dev" ;;
+		*" swap")
+			name=gpt/swap-$OWN_ID
+			# A new key at every start, nobody has to type one
+			if [ "$OWN_SWAP_ELI" = 1 ]; then eli=.eli; fi
+			own_label ;;
+		*)	name=gpt/efiboot-$OWN_ID
+			own_label ;;
+		esac
+		n=0; while [ ! -e "$OWN_DEV/$name" ] && [ $n -lt 50 ]; do sleep 0.2; n=$((n + 1)); done
+		[ -e "$OWN_DEV/$name" ]
+		sed "s|^$dev\([[:space:]]\)|/dev/$name$eli\1|" "$PATH_FSTAB" > "$PATH_FSTAB.new"
+		mv "$PATH_FSTAB.new" "$PATH_FSTAB"
+	done
+	if [ "$OWN_SWAP_ELI" = 1 ]; then
+		mkdir -p "$BSDINSTALL_TMPBOOT"
+		echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
+		echo 'aesni_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.aesni"
+	fi
+}
+# own_label - $name for $part. Opened for writing and closed, it is looked at again: only then
+# the new name is there
+own_label() {
+	gpart modify -i "${part##*p}" -l "${name#gpt/}" "$OWN_DISK"
+	: > "$OWN_DEV/$part"
+}
+STEP
+    if [[ "${FS_PROFILE}" != "ufs" || "${GELI_ROOT:-0}" != "1" ]]; then return 0; fi
+    printf 'UFS_STEP=ufs_encrypted_part UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_PASSFILE=%q\n' \
+        "$(_boot_type)" "${ESP_SIZE_MIB}M" "${swap_token}" "${_GELI_PASSFILE}"
+    cat <<'STEP'
 # ufs_part <type> [arguments of gpart add] - prints the name of the new partition
 ufs_part() {
 	ufs_type=$1; shift
-	gpart add -t "$ufs_type" "$@" "$UFS_DISK" | awk '{ print $1 }'
+	gpart add -t "$ufs_type" "$@" "$OWN_DISK" | awk '{ print $1 }'
 }
 ufs_encrypted_part() {
 	esp="" swap=""
-	gpart create -s gpt "$UFS_DISK"
+	gpart create -s gpt "$OWN_DISK"
 	case "$UFS_BOOT" in
 	*BIOS*)
 		ufs_part freebsd-boot -s 512k > /dev/null
-		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 "$UFS_DISK" ;;
+		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 "$OWN_DISK" ;;
 	esac
 	case "$UFS_BOOT" in
 	*UEFI*)
