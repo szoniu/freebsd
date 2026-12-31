@@ -293,6 +293,47 @@ SETUP
 # disable its swap, unmount ${MOUNTPOINT}, clear stale GPT/ZFS labels. bsdinstall
 # auto-ZFS also gpart-destroys, but a half-finished previous run can leave an
 # imported pool / labels that make it fail — so we clean first. Idempotent.
+_is_on_target() { [[ "$(_id_of_pool_on "${TARGET_DISK#/dev/}" "$2" || true)" == "$1" ]]; }
+
+# free_pool_name <wanted> — That name, or with a number behind it when a pool on another
+# disk has it. bsdinstall stops at a question then, also when nobody is there to answer.
+free_pool_name() {
+    local name="$1" n=2 id other taken=" "
+    while read -r id other; do
+        if [[ -n "${id}" ]] && ! _is_on_target "${id}" "${other}"; then taken+="${other} "; fi
+    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true; _pools_to_look_into)"
+    while [[ "${taken}" == *" ${name} "* ]]; do name="$1${n}"; n=$(( n + 1 )); done
+    echo "${name}"
+}
+
+# _choose_pool_name — For the pool that is about to be made
+_choose_pool_name() {
+    if [[ "${FS_PROFILE:-zfs}" != "zfs" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local wanted="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
+    ZFS_POOL_NAME=$(free_pool_name "${wanted}")
+    export ZFS_POOL_NAME
+    if [[ "${ZFS_POOL_NAME}" != "${wanted}" ]]; then
+        ewarn "The pool name ${wanted} is taken by another disk, the new one is called ${ZFS_POOL_NAME}"
+    fi
+}
+
+# The disk and the pool of this session: the settings in /tmp may say something else by now
+_BASE_SYSTEM_NOTE="base-system"
+
+# _note_base_system / _use_base_system — written after bsdinstall, read before the first mount
+_note_base_system() {
+    ( umask 077; mkdir -p "${CHECKPOINT_DIR}"; printf '%s %s\n' "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME:--}" > "${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" )
+}
+_use_base_system() {
+    local note="${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" disk pool
+    if [[ "${_KEEP_DISK}" == "1" || ! -s "${note}" ]]; then return 0; fi     # --resume has looked at the disk itself
+    read -r disk pool < "${note}" || true
+    if [[ "${disk}" != "${TARGET_DISK#/dev/}" ]]; then
+        die "In this session the base system was installed on ${disk}, not on ${TARGET_DISK}. Nothing was changed. Start again and answer No to going on where it left off."
+    fi
+    if [[ "${pool}" != "-" ]]; then ZFS_POOL_NAME="${pool}"; export ZFS_POOL_NAME; fi
+}
+
 bsdinstall_wipe_target() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
         einfo "[DRY-RUN] would wipe ${TARGET_DISK} (export pool, gpart destroy, labelclear)"
@@ -300,8 +341,11 @@ bsdinstall_wipe_target() {
     fi
     einfo "Preparing ${TARGET_DISK} for install (wipe)..."
     swapoff -a 2>/dev/null || true
-    local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
-    zpool export -f "${pool}" 2>/dev/null || true
+    # Only what is on this disk: a pool on another one can have the same name
+    local id name
+    while read -r id name; do
+        if [[ -n "${id}" ]] && _is_on_target "${id}" "${name}"; then zpool export -f "${name}" 2>/dev/null || true; fi
+    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true)"
     umount -f "${MOUNTPOINT}/dev" 2>/dev/null || true
     umount -f "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
     umount -f "${MOUNTPOINT}" 2>/dev/null || true
@@ -321,6 +365,7 @@ remove_bsdinstall_script() {
 
 # bsdinstall_run — wipe + execute the scripted install.
 bsdinstall_run() {
+    _choose_pool_name
     bsdinstall_generate_script
     _TARGET_MOUNTED=1     # from here on the pool and the mounts are of this process
     bsdinstall_wipe_target
@@ -335,6 +380,7 @@ bsdinstall_run() {
     # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
     # never run, and the file has the password hashes in it
     remove_bsdinstall_script
+    _note_base_system
 }
 
 # _mounted_at <directory> — Is anything mounted there?
@@ -361,6 +407,7 @@ bsdinstall_mount_target() {
         einfo "[DRY-RUN] would mount target at ${MOUNTPOINT}"
         return 0
     fi
+    _use_base_system
     mkdir -p "${MOUNTPOINT}"
     if [[ "${FS_PROFILE}" == "zfs" ]]; then
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# tests/test_pool_name.sh — Next to another FreeBSD: its pool is called zroot as well
+#
+# bsdinstall stops at a question when the name is taken, also unattended, and taking the
+# disk used to export whatever pool had that name, by force.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+mkdir "${T}/tmp"; export TMPDIR="${T}/tmp"
+
+export _FREEBSD_INSTALLER=1 NON_INTERACTIVE=1 SCRIPT_DIR
+export LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${T}/no-data"
+export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/config.conf" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt"
+export INSTALLER_PID_FILE="${T}/installer.pid"
+unset ZFS_POOL_NAME
+for _m in constants logging utils dialog config resume hardware bsdinstall chroot; do source "${LIB_DIR}/${_m}.sh"; done
+
+PASS=0
+FAIL=0
+assert_eq() {
+    if [[ "$2" == "$3" ]]; then
+        echo "  PASS: $1"; (( PASS++ )) || true
+    else
+        echo "  FAIL: $1 — expected '$2', got '$3'"; (( FAIL++ )) || true
+    fi
+}
+
+# --- Disks --------------------------------------------------------------------
+# ${T}/pools: "<number> <name> <partition> <imported or ->"
+gpart() {
+    if [[ "$1" == show ]]; then awk -v d="$3" 'index($3, d "p") == 1 { print "40 100 " $3 " freebsd-zfs (13G)" }' "${T}/pools"; else echo "gpart $*" >> "${T}/calls"; fi
+    if [[ "$1" == destroy ]]; then sed -i.bak "/ ${*: -1}p/d" "${T}/pools"; fi
+}
+zdb() { awk -v p="${2#/dev/}" -v q="'" '$3 == p { print "    name: " q $2 q; print "    pool_guid: " $1 }' "${T}/pools"; }
+zpool() {
+    case "$*" in
+        import) awk '$4 == "-" { print "   pool: " $2; print "     id: " $1; print " config:" }' "${T}/pools" ;;
+        "list -H -o guid,name") awk '$4 != "-" { print $1 "\t" $2 }' "${T}/pools" ;;
+        *) echo "zpool $*" >> "${T}/calls" ;;
+    esac
+}
+swapoff() { :; }; umount() { :; }
+bsdinstall() { grep -o 'ZFSBOOT_POOL_NAME="[^"]*"' "$2" | cut -d'"' -f2 >> "${T}/created"; }
+# _install <pools> [name in the settings] — the name bsdinstall is told, and what was exported
+_install() {
+    ( echo "$1" | grep . > "${T}/pools" || true; : > "${T}/calls"; : > "${T}/created"; rm -rf "${CHECKPOINT_DIR}"
+      FS_PROFILE=zfs TARGET_DISK=da0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b' ZFS_POOL_NAME="${2:-zroot}"
+      set -Eeuo pipefail; shopt -s inherit_errexit; bsdinstall_run > "${T}/out" 2>&1 ) || echo -n "stops "
+    echo "$(cat "${T}/created")$(grep export "${T}/calls" | sed 's/^zpool/;/' | paste -sd' ' -)"
+}
+
+echo "=== The name of the pool ==="
+assert_eq "no other pool: as always" "zroot" "$(_install '')"
+assert_eq "another FreeBSD on another disk: the next free one" "zroot2" "$(_install '1 zroot ada1p3 -')"
+assert_eq "…and said so" "1" "$(grep -c 'zroot is taken.*zroot2' "${T}/out")"
+assert_eq "two of them" "zroot3" "$(_install $'1 zroot ada1p3 -\n2 zroot2 ada2p3 -')"
+assert_eq "one that is imported counts as well" "zroot2" "$(_install '1 zroot ada1p3 imported')"
+assert_eq "a name from the settings, in the same way" "tank2" "$(_install '1 tank ada1p3 -' tank)"
+assert_eq "the pool on the disk that is erased does not count" "zroot" "$(_install '1 zroot da0p3 -')"
+
+echo "=== Whose pool is let go before the disk is erased ==="
+assert_eq "the one on this disk, whatever it is called" "zroot; export -f old" "$(_install '7 old da0p3 imported')"
+assert_eq "not one on another disk with the name of ours" "zroot2" "$(_install '7 zroot ada1p3 imported')"
+
+echo "=== Going on in the same session ==="
+# _go_on <disk chosen now> — the settings of this session still say zroot
+_go_on() {
+    ( FS_PROFILE=zfs TARGET_DISK="$1" ZFS_POOL_NAME=zroot RESUME_POOL_ID="" _KEEP_DISK=0; printf '1 zroot ada1p3 -\n2 zroot2 da0p3 -\n' > "${T}/pools"; : > "${T}/calls"; mount() { :; }; zfs() { :; }
+      zpool() { case "$1" in list) return 1 ;; import) echo "imports ${*: -1}" >> "${T}/calls" ;; get) echo "-" ;; esac; }
+      bsdinstall_mount_target > "${T}/out" 2>&1; echo "${ZFS_POOL_NAME}" >> "${T}/calls" ) || grep -o 'was installed on da0' "${T}/out"
+    paste -sd' ' "${T}/calls"
+}
+_install '1 zroot ada1p3 -' >/dev/null
+assert_eq "the pool that was made, under its name" "imports 2 zroot2" "$(_go_on da0)"
+assert_eq "another disk was chosen since: not into the system on that one" "was installed on da0 " "$(_go_on ada1 | paste -sd' ' -)"
+
+echo ""
+echo "=== Results ==="
+echo "Passed: ${PASS}"
+echo "Failed: ${FAIL}"
+[[ ${FAIL} -eq 0 ]]
