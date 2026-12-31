@@ -43,8 +43,11 @@ config_save() {
 #
 # Blank means space and tab here, not [[:space:]]: to bash a CR is part of the word, so
 # after it "#" starts no comment. Comments are not passed on at all.
+# Names of the options that the last file had and this version does not, for a window
+_CONFIG_DROPPED=""
 _config_plain_lines() {
-    local file="$1" line name bad=0 line_num=0
+    _CONFIG_DROPPED=""
+    local file="$1" line name bad=0 line_num=0 off=""
     local q="'" value assignment
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
@@ -59,7 +62,16 @@ _config_plain_lines() {
         if [[ "${name}" =~ ^export[[:space:]]+(.*)$ ]]; then name="${BASH_REMATCH[1]}"; fi
         name="${name%%[!A-Za-z0-9_]*}"
         if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
-            ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+            # An option of an older version that was off anyway is not worth a warning
+            if [[ "${line#*=}" =~ ^(\'\'|\"\"|\'no\'|\"no\"|no)?[[:blank:]]*(#.*)?$ ]]; then
+                if [[ "${name}" == ENABLE_* ]]; then off+=" ${name#ENABLE_}"; fi
+                elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
+            elif [[ -n "${off}" && " ${off} " == *" ${name%%_*} "* ]]; then     # X_SOMETHING after ENABLE_X=no
+                elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
+            else
+                ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+                _CONFIG_DROPPED+="  ${name:-line ${line_num}}\n"
+            fi
         elif [[ "${line}" =~ ${assignment} ]]; then
             printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
         else
@@ -138,6 +150,14 @@ require_own_config() {
     if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]]; then die "Configuration file not found: ${CONFIG_FILE}. Make one with ./install.sh --configure, or name yours with --config"; fi
     if config_is_ours "${CONFIG_FILE}"; then return 0; fi
     die "${CONFIG_FILE} was not written by root or by you, or others can change it. Nothing was changed. If it is the one you want, look into it and name it: ./install.sh --install --config ${CONFIG_FILE}"
+}
+
+# say_dropped_options <file> — After config_load: a window with what was chosen in an older
+# version and is gone, or a slip of the pen. Nobody is there to close it in an unattended
+# run, the warning is in the log.
+say_dropped_options() {
+    if [[ -z "${_CONFIG_DROPPED}" || "${NON_INTERACTIVE:-0}" == "1" ]]; then return 0; fi
+    dialog_msgbox "Not in This Installer" "$1 is loaded, except for what this version does not have:\n\n${_CONFIG_DROPPED%\\n}" || true
 }
 
 # config_load — Load configuration from file
@@ -295,11 +315,6 @@ validate_config() {
     if [[ -n "${PRIV_TOOL:-}" ]] && \
        [[ "${PRIV_TOOL}" != "doas" && "${PRIV_TOOL}" != "sudo" ]]; then
         errors+=("PRIV_TOOL='${PRIV_TOOL}' — must be doas or sudo")
-    fi
-
-    if [[ -n "${NOCTALIA_COMPOSITOR:-}" ]] && \
-       [[ "${NOCTALIA_COMPOSITOR}" != "hyprland" && "${NOCTALIA_COMPOSITOR}" != "niri" && "${NOCTALIA_COMPOSITOR}" != "sway" ]]; then
-        errors+=("NOCTALIA_COMPOSITOR='${NOCTALIA_COMPOSITOR}' — must be hyprland, niri, or sway")
     fi
 
     # --- Format validation ---

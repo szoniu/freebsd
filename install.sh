@@ -254,6 +254,7 @@ main() {
             deserialize_detected_oses
             finalize_config
             init_dialog
+            say_dropped_options "${CONFIG_FILE}"
             screen_progress
             run_post_install
             ;;
@@ -266,6 +267,7 @@ main() {
                     config_load "${CONFIG_FILE}"
                     deserialize_detected_oses
                     finalize_config
+                    say_dropped_options "The saved configuration"
                     dialog_msgbox "Resume" "Recovered configuration. Resuming from the last checkpoint..."
                     screen_progress
                     run_post_install

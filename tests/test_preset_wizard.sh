@@ -194,6 +194,24 @@ assert_eq "wszystkie zmienne znane, po podaniu dysku i konta przechodzi walidacj
 assert_eq "nagłówek mówi o FreeBSD, nie o Voidzie" "0" \
     "$(grep -ci 'void' "${SCRIPT_DIR}/presets/example.conf" || true)"
 
+echo "=== A preset of an older version, with an option that is gone ==="
+# _old_preset <line...> — loaded from a file: code of the screen, the keymap and the windows
+_old_preset() {
+    (
+        W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; printf '%s\n' "KEYMAP='de.kbd'" "$@" > "${W}/old.conf"; : > "${W}/windows"
+        dialog_menu() { echo file; }; dialog_inputbox() { echo "${W}/old.conf"; }; dialog_yesno() { return 1; }
+        dialog_msgbox() { local t="${2##*\\n\\n}"; echo "$1:${t//\\n/,}" >> "${W}/windows"; }
+        KEYMAP=us rc=0 NON_INTERACTIVE="${UNATTENDED:-0}"; screen_preset_load >/dev/null 2>&1 || rc=$?; echo "${rc} ${KEYMAP} $(paste -sd'|' "${W}/windows")"
+    )
+}
+assert_eq "it loads, and a window says what was left out" "0 de.kbd Not in This Installer:  ENABLE_NOCTALIA,  NOCTALIA_COMPOSITOR" \
+    "$(_old_preset "ENABLE_NOCTALIA='yes'" "NOCTALIA_COMPOSITOR='niri'")"
+assert_eq "with nobody at the keyboard no window stops it" "0 de.kbd " "$(UNATTENDED=1 _old_preset "ENABLE_NOCTALIA='yes'")"
+assert_eq "what belongs to an option that was off is not either (every old config had this)" "0 de.kbd " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR='niri'")"
+assert_eq "an option that was off is not worth a window" "0 de.kbd " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR=''" 'OLD_ONE=""' "OLD_TOO='no'   # off")"
+assert_eq "the window is there for --install and --resume as well" "2" "$(grep -A5 'config_load "${CONFIG_FILE}"' "${SCRIPT_DIR}/install.sh" | grep -c say_dropped_options)"
+assert_eq "no trace of Noctalia in the installer" "" "$(grep -rli noctalia "${SCRIPT_DIR}"/{install.sh,lib,tui,data,presets,hooks} || true)"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
