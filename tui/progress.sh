@@ -36,6 +36,7 @@ may_be_erased() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     local why answer
     why=$(disk_refusal "${TARGET_DISK}")
+    if [[ -z "${why}" && "${FS_PROFILE:-zfs}" == "zfs" ]]; then why=$(zfs_refusal "${TARGET_DISK}"); fi
     if [[ -n "${why}" ]]; then die "${why} Nothing was changed."; fi
     # --install has no wizard, and the name in its file can belong to another disk by now
     if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] || disk_is_blank "${TARGET_DISK}"; then return 0; fi

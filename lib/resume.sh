@@ -255,10 +255,12 @@ _parts_of_type() {
 # _real_part <partition or label, with or without /dev/> — nda0p3, whatever it is called
 # there; nothing for a label nobody can resolve
 _real_part() {
-    local part="${1#/dev/}" eli="" labels real
-    if [[ "${part}" == *.eli ]]; then part="${part%.eli}"; eli=".eli"; fi
-    if [[ "${part}" == */* ]]; then      # gpt/zfs0
-        labels=$(glabel status -s 2>/dev/null) || labels=""
+    local part="${1#/dev/}" eli="" labels="" real n
+    # A label can be on something that goes by a label itself: ufs/root on diskid/DISK-S1p3.eli
+    for n in 1 2 3 4; do
+        if [[ "${part}" == *.eli ]]; then part="${part%.eli}"; eli=".eli"; fi
+        if [[ "${part}" != */* ]]; then break; fi      # not gpt/zfs0
+        if [[ "${n}" == 1 ]]; then labels=$(glabel status -s 2>/dev/null) || labels=""; fi
         real=$(awk -v l="${part}" '$1 == l { print $3; exit }' <<< "${labels}")
         # diskid/DISK-<serial>p3: only the disk is on the list
         if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+|s[0-9]+[a-h]?)$ ]]; then
@@ -266,8 +268,8 @@ _real_part() {
             real="${real:+${real}${BASH_REMATCH[2]}}"
         fi
         part="${real}"
-    fi
-    if [[ -n "${part}" ]]; then echo "${part}${eli}"; fi
+    done
+    if [[ -n "${part}" && "${part}" != */* ]]; then echo "${part}${eli}"; fi
 }
 
 # _other_pools — Imported, and not what this system runs from
@@ -380,7 +382,7 @@ find_interrupted() {
         if [[ -n "${users}" ]]; then
             die "The installation at ${MOUNTPOINT} is still running, or something else is using it: ${users}. Wait for it, or end it, and run --resume again. Nothing was changed."
         fi
-        if [[ "${source}" == /dev/* ]]; then _found mounted "${source#/dev/}" "$(_disk_of "${source}")"
+        if [[ "${source}" == /dev/* ]]; then _found mounted "$(_real_part "${source}")" "$(_disk_of "${source}")"
         else _found mounted "${source}" "$(_disk_of_pool "${source%%/*}")" "${source%%/*}"; fi
         return 0
     fi
