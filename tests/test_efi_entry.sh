@@ -31,10 +31,10 @@ efibootmgr() {
     if [[ "$*" == "-v" ]]; then cat "${T}/entries"; return 0; fi
     if [[ -n "${REFUSES:-}" ]]; then return 1; fi
     while [[ $# -gt 0 ]]; do if [[ "$1" == --loader ]]; then loader="$2"; fi; shift; done
-    printf ' Boot0006* FreeBSD HD(1,GPT,5b62,0x28,0x82000)/File(x)\n                      nda0p1:%s (null)\n' "${loader:${#_mountpoint}}" >> "${T}/entries"
+    printf ' Boot0006* FreeBSD HD(1,GPT,5b62,0x28,0x82000)/File(x)\n                      %s:%s (null)\n' "${PART:-nda0p1}" "${loader:${#_mountpoint}}" >> "${T}/entries"
 }
 chroot() { shift; if [[ "$*" == *efibootmgr* ]]; then eval "$(sed 's/.*\(efibootmgr[^2]*\).*/\1/' <<< "$*")"; fi; }
-gpart() { echo "40 532480 nda0p1 efi (260M)"; }
+gpart() { echo "40 532480 ${PART:-nda0p1} efi (260M)"; }
 is_efi() { [[ -z "${BIOS:-}" ]]; }
 TARGET_DISK=nda0
 
@@ -49,6 +49,13 @@ assert_eq "…a file that is there" "yes" "$([[ -f "${_mountpoint}$(sed -n 's/^ 
 assert_eq "once more (--resume): no second one" "0 /efi/freebsd/loader.efi" "$(_entry)"
 _reset; printf ' Boot0001* FreeBSD\n                      nda0p1:/freebsd/loader.efi (null)\n Boot0002* FreeBSD\n                      nda1p1:/efi/freebsd/loader.efi (null)\n' > "${T}/entries"
 assert_eq "a dead one of an older version and one of another disk do not count" "0 /freebsd/loader.efi /efi/freebsd/loader.efi" "$(_entry)"
+# da0p1 is also the end of nda0p1
+_reset; printf ' Boot0002* FreeBSD\n                      nda0p1:/efi/freebsd/loader.efi (null)\n' > "${T}/entries"
+assert_eq "one of a disk whose name ends like ours" "0 yes" "$(PART=da0p1 _entry | cut -d' ' -f1) $(grep -q ' da0p1:/efi/freebsd/loader.efi' "${T}/entries" && echo yes || echo no)"
+_reset; printf ' Boot0006  FreeBSD\n                      nda0p1:/efi/freebsd/loader.efi (null)\n' > "${T}/entries"
+assert_eq "ours, but switched off: a new one" "0 /efi/freebsd/loader.efi /efi/freebsd/loader.efi" "$(_entry)"
+_reset; printf ' Boot0002* Windows\n\nUnreferenced Variables:\n Boot0006* FreeBSD\n                      nda0p1:/efi/freebsd/loader.efi (null)\n' > "${T}/before"; cp "${T}/before" "${T}/entries"
+assert_eq "ours, but not in the boot order: a new one" "0 /efi/freebsd/loader.efi /efi/freebsd/loader.efi" "$(_entry)"
 _reset only-the-fallback
 assert_eq "no loader of its own on the ESP: the fallback" "0 /efi/boot/bootx64.efi" "$(_entry)"
 _reset; rm -rf "${_mountpoint}/efi"

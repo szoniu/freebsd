@@ -128,9 +128,14 @@ _system_reassert_efi_entry() {
         return 0
     fi
     if [[ "${DRY_RUN:-0}" == "1" ]]; then einfo "[DRY-RUN] would add a FreeBSD entry for ${loader} to the firmware"; return 0; fi
-    # Made by a run before this one: "nda0p1:/efi/freebsd/loader.efi"
+    # Made by a run before this one: "nda0p1:/efi/freebsd/loader.efi", below an entry that is
+    # switched on (*) and in the boot order. The firmware takes no other.
     esp="$(_resolve_part_by_type efi)"
-    if [[ "$(efibootmgr -v 2>/dev/null || true)" == *"${esp:-none}:${loader#/boot/efi} "* ]]; then
+    if efibootmgr -v 2>/dev/null | awk -v want="${esp:-none}:${loader#/boot/efi}" '
+            /^Unreferenced/ { unused = 1 }
+            /^[ +]*Boot[0-9A-Fa-f]+[* ]/ { on = ($1 ~ /[*]$/) }
+            $1 == want && on && !unused { found = 1 }
+            END { exit !found }'; then
         einfo "The firmware has an entry for this system already"
         return 0
     fi
