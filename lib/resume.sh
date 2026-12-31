@@ -14,6 +14,7 @@ _RESUME_COPY=""           # private directory with the settings and checkpoints 
 _PROBE_DIR="" _PROBE_POOL=""   # what is mounted for a look right now
 RESUME_POOL_ID=""         # two disks can both have a pool called zroot
 RESUME_ROOT_PART=""       # and one disk two partitions with UFS
+RESUME_WAS_STARTED=0      # the system on the disk has been started since the installer stopped
 
 readonly _PROGRESS_CONFIG="freebsd-installer.conf"
 
@@ -26,10 +27,17 @@ save_progress_on_target() {
     # The settings carry the password hashes
     mkdir -p "${dir}"
     chmod 700 "${dir}"
-    config_save "${dir}/${_PROGRESS_CONFIG}"
+    # The only ones there are. Replaced when the new ones are on the disk, or a power cut
+    # leaves an empty file under their name.
+    config_save "${dir}/new.conf"
+    if cmp -s "${dir}/new.conf" "${dir}/${_PROGRESS_CONFIG}"; then
+        rm -f "${dir}/new.conf"
+    else
+        if [[ -s "${dir}/${_PROGRESS_CONFIG}" ]]; then make_it_last; fi
+        mv -f "${dir}/new.conf" "${dir}/${_PROGRESS_CONFIG}"
+    fi
     checkpoint_migrate_to_target
     save_state
-    make_it_last
 }
 
 # make_it_last — Wait until everything written to the new system is on the disk
@@ -68,20 +76,43 @@ _state_sum() { cksum < "$1" | awk '{ print $1 "-" $2 }'; }
 # save_state — A point to go back to. After a power cut the package database is not what is
 # on the disk: damaged on UFS, and on ZFS ahead of it. pkg has it written at once and the
 # files seconds later, so 256 files were empty and their packages "installed".
+#
+# Every step waits until the one before is on the disk: the files of the packages, the copy
+# that tells of them, the end of the older copy. So there is a whole one at any moment, and
+# never one with packages in it that are not there.
 save_state() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
-    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" part name
-    local -a parts=()
-    for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
-    # The old one stays until the new one is whole. Password hashes: for root only.
-    if ( umask 077; tar -C "${MOUNTPOINT}" --exclude etc/resolv.conf -cf "${dir}/new.tar" "${parts[@]}" ) &&
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" name
+    make_it_last
+    if _pack_settings "${dir}/new.tar" &&
        name="state-$(_state_sum "${dir}/new.tar").tar" && mv -f "${dir}/new.tar" "${dir}/${name}"; then
+        _boot_seed "${MOUNTPOINT}" > "${dir}/boot-seed"
+        make_it_last
         find "${dir}" -name 'state-*.tar' ! -name "${name}" -exec rm -f {} +
     else
         # An older one would take back phases that are done
         rm -f "${dir}/new.tar" "${dir}"/state-*.tar
         ewarn "The state after this phase could not be kept (is the disk full?). It matters only if the power goes now."
     fi
+    make_it_last
+}
+
+# _pack_settings <archive> — Password hashes are in it: for root only
+_pack_settings() {
+    local part
+    local -a parts=()
+    for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
+    ( umask 077; tar -C "${MOUNTPOINT}" --exclude etc/resolv.conf -cf "$1" "${parts[@]}" )
+}
+
+# _boot_seed <root of a system> — Changes with every start of it: FreeBSD writes /entropy
+# anew. Not a date, the clock of the medium can be hours off.
+_boot_seed() { if [[ -f "$1/entropy" ]]; then cksum < "$1/entropy"; else echo "none"; fi; }
+
+# _was_started <root of a system> — Since the last finished phase?
+_was_started() {
+    local seed="$1${RESUME_DIR_ON_TARGET}/boot-seed"
+    [[ -s "${seed}" && "$(_boot_seed "$1")" != "$(<"${seed}")" ]]
 }
 
 # restore_state — The other half, for --resume. Packages of the phase that was cut off are
@@ -92,6 +123,13 @@ restore_state() {
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file
     if ! compgen -G "${dir}/state-*.tar" >/dev/null; then return 0; fi
+    # Somebody has used it: what they have set up is not ours to throw away
+    if _was_started "${MOUNTPOINT}"; then
+        local aside; aside="/root/before-resume-$(date '+%Y%m%d-%H%M%S').tar"
+        mkdir -p "${MOUNTPOINT}/root"
+        try "Keeping the settings of the started system in ${aside}" _pack_settings "${MOUNTPOINT}${aside}"
+        ewarn "This system has been started since the installation stopped. Its settings go back to where it stopped, those of today are in ${aside} there."
+    fi
     # What is in it is listed before anything is deleted for not being in it
     if ! tar=$(_state_file) || ! tar -tf "${tar}" > "${dir}/then"; then
         rm -f "${dir}/then"
@@ -100,15 +138,33 @@ restore_state() {
     fi
     # What the phase that was cut off has added. A file of settings that is there stays as
     # it is when its package is installed again, also when it is empty.
-    ( cd "${MOUNTPOINT}" && find etc usr/local/etc -xdev \( -type f -o -type l \) 2>/dev/null ) > "${dir}/now" || true
+    # Only what is in there by itself: not through a link, and no line that a name with a
+    # line feed in it has made
+    : > "${dir}/now"
+    for file in etc usr/local/etc; do
+        if _no_link_on_the_way "${file}"; then
+            ( cd "${MOUNTPOINT}" && find "${file}" -xdev \( -type f -o -type l \) 2>/dev/null ) | grep -E "^${file}/" | grep -vE '/\.\.(/|$)' >> "${dir}/now" || true
+        fi
+    done
     LC_ALL=C sort -o "${dir}/then" "${dir}/then"
     LC_ALL=C sort "${dir}/now" | LC_ALL=C comm -13 "${dir}/then" - | while IFS= read -r file; do
         if [[ "${file}" != "etc/resolv.conf" ]]; then rm -f "${MOUNTPOINT}/${file}" || ewarn "Left as it is: /${file}"; fi
     done
     rm -f "${dir}/then" "${dir}/now"
-    # Left by the damaged database, and it would be applied to the good one
-    rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite-"*
+    # The journal left by the damaged database would be applied to the good one. And when
+    # there was no database yet, none is what there has to be.
+    rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
+}
+
+# _no_link_on_the_way <path in the new system>
+_no_link_on_the_way() {
+    local path="$1"
+    while [[ -n "${path}" ]]; do
+        if [[ -L "${MOUNTPOINT}/${path}" ]]; then return 1; fi
+        if [[ "${path}" != */* ]]; then return 0; fi
+        path="${path%/*}"
+    done
 }
 
 # forget_progress_on_target — The installation is finished: nothing to go on with, and the
@@ -126,8 +182,9 @@ forget_progress_on_target() {
 has_progress() {
     local dir="$1${RESUME_DIR_ON_TARGET}"
     if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 1; fi
-    # Made by us they are no links; on somebody else's disk one can lead anywhere
-    if [[ -L "$1/var" || -L "$1/var/db" || -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" || -L "${dir}/checkpoints/bsdinstall" ]]; then return 1; fi
+    # Made by us there is no link; on somebody else's disk one can lead anywhere, and root
+    # would write through it
+    if [[ -L "$1/var" || -L "$1/var/db" || -n "$(find "${dir}" -type l 2>/dev/null)" ]]; then return 1; fi
 }
 
 # release_probe — Let go of what was mounted for a look; also called on the way out
@@ -245,6 +302,19 @@ is_own_dir() {
 
 # --- --resume -----------------------------------------------------------------
 
+# _used_by <mount point> — "pkg (4711)": programs that have something open there
+_used_by() { fstat -f "$1" 2>/dev/null | awk 'NR > 1 && !seen[$3]++ { print $2 " (" $3 ")" }' | paste -sd, - || true; }
+
+# _id_of_pool_on <disk> <name> — The number of the pool of this name on this disk
+_id_of_pool_on() {
+    local id leaf
+    while read -r id leaf; do
+        if [[ "$(_disk_of "${leaf}")" == "$1" ]]; then echo "${id}"; return 0; fi
+    done <<< "$(zpool import 2>/dev/null | awk -v want="$2" '$1 == "pool:" { n = $2; inside = 0 } $1 == "id:" { id = $2 }
+        $1 == "config:" { inside = 1; next } inside && NF > 1 && n == want && $1 != n { print id, $1 }' || true)"
+    return 1
+}
+
 # find_interrupted — Look for an unfinished installation; sets FOUND, one line each:
 # <kind> <what to import or mount> <disk> <name of the pool>
 _found() { FOUND+=("$1 $2 ${3:--} ${4:-}"); }      # "-": the disk is not known
@@ -255,6 +325,11 @@ find_interrupted() {
     # Still mounted, by a run that was killed: nothing to import
     source=$(_source_of "${MOUNTPOINT}")
     if [[ -n "${source}" ]] && has_progress "${MOUNTPOINT}"; then
+        # A lost connection does not always end it, and two of them ruin the system
+        local users; users=$(_used_by "${MOUNTPOINT}")
+        if [[ -n "${users}" ]]; then
+            die "The installation at ${MOUNTPOINT} is still running, or something else is using it: ${users}. Wait for it, or end it, and run --resume again. Nothing was changed."
+        fi
         if [[ "${source}" == /dev/* ]]; then _found mounted "${source#/dev/}" "$(_disk_of "${source}")"
         else _found mounted "${source}" "$(_disk_of_pool "${source%%/*}")" "${source%%/*}"; fi
         return 0
@@ -286,6 +361,12 @@ _choose_found() {
     dialog_menu "Which Installation Should Be Resumed" "${items[@]}"
 }
 
+# _look_closer <root of a system> — The one that was chosen, while it can be read
+_look_closer() {
+    _keep_copy "$1" || return 1
+    if _was_started "$1"; then RESUME_WAS_STARTED=1; fi
+}
+
 # resume_interrupted — Everything --resume needs before the phases go on. Dies with the
 # reason when there is nothing to go on with; nothing is changed until it returns.
 resume_interrupted() {
@@ -307,9 +388,9 @@ resume_interrupted() {
     entry=$(_choose_found) || die "More than one interrupted installation was found, and none was chosen: $(printf '%s; ' "${FOUND[@]}")nothing was changed."
     read -r kind what disk name <<< "${entry}"
     case "${kind}" in
-        mounted) _keep_copy "${MOUNTPOINT}" ;;
-        zfs)     _probe_pool "${what}" && _keep_copy "${_PROBE_DIR}" && RESUME_POOL_ID="${what}" ;;
-        ufs)     _probe_ufs "${what}" && _keep_copy "${_PROBE_DIR}" && RESUME_ROOT_PART="${what}" ;;
+        mounted) _look_closer "${MOUNTPOINT}" ;;
+        zfs)     _probe_pool "${what}" && _look_closer "${_PROBE_DIR}" && RESUME_POOL_ID="${what}" ;;
+        ufs)     _probe_ufs "${what}" && _look_closer "${_PROBE_DIR}" && RESUME_ROOT_PART="${what}" ;;
         *)       false ;;
     esac || { release_probe; die "The settings of the interrupted installation cannot be read. Nothing was changed."; }
     release_probe

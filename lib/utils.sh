@@ -226,7 +226,6 @@ checkpoint_set() {
     if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* && "${DRY_RUN:-0}" != "1" ]] && declare -F make_it_last >/dev/null; then
         on_target=1
         save_state
-        make_it_last
     fi
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ -n "${meta}" ]]; then

@@ -234,6 +234,15 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   files damaged, because the database is written at once and the files seconds later. Files in `etc` that came later are
   deleted first (`pkg` keeps an empty one), `resolv.conf` is that of today. After a trial count `pkg check -sa`, a system
   that starts proves nothing.
+- **The order in `save_state` is the point of it**: packages on the disk, the copy that tells of them, the older copy gone,
+  then the mark, each step flushed before the next. A copy made before its packages were written brought back a database
+  in which they were installed, and `pkg install` left the empty files as they were.
+- **A system started in the meantime** is recognised by `/entropy`, which FreeBSD writes anew at every start (a date would
+  not do, the clock of the medium can be hours off). Its settings go back all the same, so they are packed into
+  `/root/before-resume-<date>.tar` first, and the question says so.
+- **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`.
+- **A pool is imported by its number, found on `TARGET_DISK`**, also without `--resume`: another disk can have a `zroot`.
+- **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.
 - **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing
   QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.
 - **Nothing found ends with a message**, not with a new installation: encrypted and closed (GELI: `geli attach`

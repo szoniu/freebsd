@@ -280,7 +280,11 @@ main() {
             finalize_config
             say_dropped_options "The saved configuration"
             # From here on the disk is written to, and programs on it are run
-            if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && ! dialog_yesno "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nGo on where it stopped? The disk is not partitioned again."; then
+            local since=""
+            if [[ "${RESUME_WAS_STARTED}" == "1" ]]; then
+                since="\n\nThis system has been started since. Its settings (/etc, /usr/local/etc) and the list of packages go back to where the installation stopped. Those of today are kept there in /root/before-resume-<date>.tar."
+            fi
+            if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && ! dialog_yesno "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nGo on where it stopped? The disk is not partitioned again.${since}"; then
                 die "Not resumed. Nothing was changed."
             fi
             screen_progress

@@ -58,7 +58,9 @@ assert_eq "a variable left in the environment does not change that" "" "$(cat "$
 
 echo "=== What it has mounted it takes down ==="
 SETTINGS="FS_PROFILE=zfs TARGET_DISK=nda0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='\$6\$a\$b'"
-_with "${SETTINGS}; bsdinstall_mount_target; exit 1"
+# bsdinstall has left the pool on the disk it was given
+ON_DISK='zpool() { if [[ "$*" == import ]]; then printf "   pool: zroot\n     id: 1\n config:\n\n\tzroot  ONLINE\n\t  nda0p3  ONLINE\n"; elif [[ "$1" == list ]]; then return 1; else command zpool "$@"; fi; }'
+_with "${SETTINGS}; ${ON_DISK}; bsdinstall_mount_target; exit 1"
 assert_eq "the target is mounted, then an error" "1" "$(_exported)"
 BSDINSTALL_RC=1 _with "${SETTINGS}; bsdinstall_run"
 assert_eq "bsdinstall fails half way: its pool too" "1" "$(_exported)"

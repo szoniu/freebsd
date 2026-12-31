@@ -366,13 +366,20 @@ bsdinstall_mount_target() {
             if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${RESUME_POOL_ID}" ]]; then
                 die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
+            if [[ -z "${RESUME_POOL_ID}" && "$(_disk_of_pool "${pool}")" != "${TARGET_DISK#/dev/}" ]]; then
+                die "Another pool called ${pool} is imported, not the one on ${TARGET_DISK}. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
+            fi
             _TARGET_MOUNTED=1
         else
+            # Another disk can have a "zroot" too
+            local id="${RESUME_POOL_ID}"
+            if [[ -z "${id}" ]]; then
+                id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${pool}") || die "There is no pool ${pool} on ${TARGET_DISK}: the base system is not there. Nothing was changed."
+            fi
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
-            # By its number when --resume knows it: another disk can have a "zroot" too
-            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${RESUME_POOL_ID:-${pool}}"
+            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${id}"
             # Only now: on the way out whatever is ours gets exported, by its name
             _TARGET_MOUNTED=1
         fi
@@ -407,6 +414,9 @@ bsdinstall_mount_target() {
             # because going by its journal alone left files longer than their data
             if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -f -y "/dev/${root_part}"; fi
             try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+        elif [[ "${_KEEP_DISK}" == "1" ]]; then
+            # Killed in the middle of make_it_last it stayed read-only
+            try "Mounting the new system for writing" mount -u -o rw "${MOUNTPOINT}"
         fi
         esp_part="$(_resolve_part_by_type efi)"
         if [[ -n "${esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then

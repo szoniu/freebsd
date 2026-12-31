@@ -49,7 +49,7 @@ zpool() {
     echo "zpool $*" >> "${T}/calls"
     case "$1" in
         import)
-            if [[ $# -eq 1 ]]; then while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n' "${name}" "${id}" "${name}"; done < "${D}/pools"; return 0; fi
+            if [[ $# -eq 1 ]]; then while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n\t  %s  ONLINE\n' "${name}" "${id}" "${name}" "${dev}"; done < "${D}/pools"; return 0; fi
             local id="${*: -2:1}" as="${*: -1}" root="" a
             while [[ $# -gt 0 ]]; do a="$1"; shift; if [[ "${a}" == -R ]]; then root="$1"; fi; done
             grep -q "^${id} " "${D}/pools" || return 1
@@ -78,6 +78,7 @@ gpart() {
 glabel() { printf '%s\n' "  gpt/zfs0  N/A  nda1p3" "  diskid/DISK-S4  N/A  da0"; }      # of a disk only the whole
 geli() { grep -qx "$(basename "${*: -1}")" "${D}/geli"; }
 sync() { :; }
+fstat() { echo "USER CMD PID FD MOUNT INUM MODE SZ|DV R/W"; if [[ -n "${RUNNING:-}" ]]; then echo "root pkg 4711 wd $2 2 drwxr-xr-x 512 r"; echo "root pkg 4711 5 $2 7 -rw-r--r-- 9 rw"; fi; }
 
 # _resume — what is left of it: the state, or the reason for stopping
 _resume() {
@@ -138,8 +139,17 @@ assert_eq "a pool that cannot be imported does not hide the next one" "keep=1 di
 
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mkdir "${D}/real"; mv "${D}/111/var" "${D}/real/var"; ln -s "${D}/real/var" "${D}/111/var"
 assert_eq "a link on the way there is not followed either" "No interrupted installation" "$(_resume | cut -c1-27)"
-_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo secret > "${D}/secret"; ln -s "${D}/secret" "${D}/111/var/db/freebsd-installer/checkpoints/desktop"; echo x > "${D}/111/var/db/freebsd-installer/checkpoints/strange"
-assert_eq "of the checkpoints only the known names count, and no links" "done=bsdinstall,gpu" "$(_resume | grep -o 'done=[^ ]*')"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo x > "${D}/111/var/db/freebsd-installer/checkpoints/strange"
+assert_eq "of the checkpoints only the known names count" "done=bsdinstall,gpu" "$(_resume | grep -o 'done=[^ ]*')"
+# Made by us there is none. Root would write through it, into the system it runs from.
+_through=""
+for _l in var var/db var/db/freebsd-installer var/db/freebsd-installer/checkpoints var/db/freebsd-installer/freebsd-installer.conf \
+          var/db/freebsd-installer/checkpoints/bsdinstall var/db/freebsd-installer/checkpoints/desktop var/db/freebsd-installer/new.tar; do
+    _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mkdir -p "${D}/real"
+    if [[ -e "${D}/111/${_l}" ]]; then mv "${D}/111/${_l}" "${D}/real/x"; else echo x > "${D}/real/x"; fi
+    ln -s "${D}/real/x" "${D}/111/${_l}"; [[ "$(_resume)" == "No interrupted installation"* ]] || _through+="${_l} "
+done
+assert_eq "a link anywhere in there: not made by us" "" "${_through}"
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
 assert_eq "settings that do not name the disk: the one it was found on" "keep=1 disk=vtbd1" "$(_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; sed -i.bak /TARGET_DISK/d "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"; unset TARGET_DISK; _resume | cut -d' ' -f1-2)"
 assert_eq "settings that do not name the filesystem: the one it was found on" "ufs zfs" "$(
@@ -182,6 +192,19 @@ _mount() {
     ) || { grep -oE 'Another pool|is mounted at' "${T}/out" | head -1; }
 }
 assert_eq "nothing: imported and mounted" "zpool import,zfs mount" "$(_mount zfs - -)"
+# _fresh <pools> — without --resume nobody has looked yet which pool it is
+_fresh() {
+    ( _reset; echo "$1" | grep . > "${D}/pools" || true
+      FS_PROFILE=zfs ZFS_POOL_NAME=zroot TARGET_DISK=da0 _KEEP_DISK=0 RESUME_POOL_ID=""; IMPORTED="${2:-}"
+      zpool() { case "$*" in "import") while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n\t  %s  ONLINE\n' "${name}" "${id}" "${name}" "${dev}"; done < "${D}/pools" ;;
+          import*) echo "imports ${*: -1}" >> "${T}/calls" ;; "list -v"*) printf 'zroot\t12G\n\t/dev/%s\t12G\n' "${IMPORTED}" ;; list*) [[ -n "${IMPORTED}" ]] ;; *) echo "-" ;; esac; }
+      zfs() { :; }; _resolve_part_by_type() { :; }; mount() { :; }; bsdinstall_mount_target >> "${T}/calls" 2>&1 ) || true
+    grep -oE 'imports .*|There is no pool zroot on da0|Another pool' "${T}/calls" | head -1
+}
+assert_eq "a new installation takes the pool on its own disk, not the first of that name" "imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3')"
+assert_eq "…and when there is none on it, no other" "There is no pool zroot on da0" "$(_fresh '111 zroot ada1p3')"
+assert_eq "…encrypted, on a label, in a mirror" "imports 222 imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3.eli') $(_fresh $'111 zroot ada1p3\n222 zroot diskid/DISK-S4p3')"
+assert_eq "one that is imported already, from another disk" "Another pool" "$(_fresh '' ada1p3)"
 assert_eq "the same pool is imported already" "zfs mount" "$(_mount zfs 222 -)"
 assert_eq "another pool with this name is imported: stops" "Another pool" "$(_mount zfs 999 -)"
 assert_eq "…and does not count as ours, or it would be exported on the way out" "ours=0" "$(cat "${T}/ours")"
@@ -191,8 +214,10 @@ assert_eq "the target itself: goes on" "" "$(_mount zfs 222 zroot/ROOT/default)"
 assert_eq "…and that one is ours" "ours=1" "$(cat "${T}/ours")"
 assert_eq "the import failed: nothing is ours to export on the way out" "ours=0" "$(IMPORT_FAILS=1 _mount zfs - - >/dev/null; cat "${T}/ours")"
 assert_eq "UFS: checked, then mounted" "fsck_ufs -f,mount /dev/da0p2" "$(_mount ufs - -)"
+assert_eq "…and nobody is asked about every repair" "fsck_ufs -f -y /dev/da0p2" "$(grep fsck "${T}/calls")"
 assert_eq "UFS: two on one disk, the one it was found on, not the first" "fsck_ufs -f,mount /dev/da0p5" "$(PART=da0p5 _mount ufs - -)"
 assert_eq "UFS: mounted already" "" "$(_mount ufs - /dev/da0p2)"
+assert_eq "…by a run killed while it was read-only for a moment: written to again" "mount -u -o rw ${MOUNTPOINT}" "$(grep 'mount -u' "${T}/calls")"
 assert_eq "UFS: something else is there: stops, before any fsck" "is mounted at" "$(_mount ufs - /dev/da9p1)"
 
 echo "=== The same session ==="
@@ -203,6 +228,7 @@ assert_eq "still mounted, and the settings do not name the filesystem: what is m
     _fs() { ( _there "$1"; _disk_of_pool() { echo da3; }; unset FS_PROFILE; resume_interrupted >/dev/null 2>&1; echo "${FS_PROFILE:-unset}" ); }; echo "$(_fs /dev/da3p2) $(_fs zroot/ROOT/default)")"
 assert_eq "a checkpoint that is a link does not count" "no" "$(mkdir -p "${T}/l/var/db/freebsd-installer/checkpoints"; echo x > "${T}/l/var/db/freebsd-installer/freebsd-installer.conf"; ln -s /etc/passwd "${T}/l/var/db/freebsd-installer/checkpoints/bsdinstall"; has_progress "${T}/l" && echo yes || echo no)"
 assert_eq "still mounted, the second UFS of the disk: that one" "da3p5" "$( ( _there /dev/da3p5; resume_interrupted >/dev/null 2>&1; echo "${RESUME_ROOT_PART}" ) )"
+assert_eq "still mounted, because the installation is still running: hands off" "yes" "$([[ "$( _there /dev/da3p2; RUNNING=1 _resume )" == *"still running"*"pkg (4711)"* ]] && echo yes || echo no)"
 assert_eq "the same files, but nothing is mounted there: not a system" "No interrupted installation" "$(_resume | cut -c1-27)"
 _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; printf "TARGET_DISK='da7'\n" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
 assert_eq "stopped before the first mount: nothing says for certain which disk that was" "No interrupted installation" "$(_resume | cut -c1-27)"
@@ -257,31 +283,36 @@ echo "=== A finished phase is on the disk before it is called finished ==="
 _finish() {
     (
         _reset; FS_PROFILE="$1" ZFS_POOL_NAME=zroot CHECKPOINT_DIR="${T}/mnt/var/db/freebsd-installer/checkpoints"; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${CHECKPOINT_DIR}"
-        echo one > "${T}/mnt/etc/rc.conf"; echo db > "${T}/mnt/var/db/pkg/local.sqlite"; : > "${T}/order"; busy="${2:-}"
-        _seen() { echo "$1$([[ -f "${CHECKPOINT_DIR}/gpu" ]] && echo +mark)$(compgen -G "${CHECKPOINT_DIR}/../state*.tar" >/dev/null && echo +state)" >> "${T}/order"; }
+        echo one > "${T}/mnt/etc/rc.conf"; echo db > "${T}/mnt/var/db/pkg/local.sqlite"; busy="${2:-}"
+        echo before > "${CHECKPOINT_DIR}/../state-1-1.tar"; : > "${T}/order"
+        _seen() { echo "$1$([[ -f "${CHECKPOINT_DIR}/gpu" ]] && echo +mark)$([[ -f "${CHECKPOINT_DIR}/../state-1-1.tar" ]] && echo +old)$(compgen -G "${CHECKPOINT_DIR}/../state-[2-9]*.tar" >/dev/null && echo +new)" >> "${T}/order"; }
+        _state_sum() { if [[ "$1" == *new.tar ]]; then echo 2-2; else echo 1-1; fi; }
         mount() { [[ -z "${busy}" ]] || return 1; _seen "$3"; }; zpool() { _seen "$*"; }; sync() { _seen sync; }; sleep() { :; }
         mkdir -p "${T}/bin"; cat > "${T}/bin/fsync" <<'SH'     # called by find, so it has to be a program
 #!/usr/bin/env bash
 seen="fsync:"; for f in etc/rc.conf var/db/pkg/local.sqlite var/db/pkg; do if [[ " $* " == *" ${T}/mnt/${f} "* ]]; then seen+="${f##*/},"; fi; done
-if [[ " $* " == *"/checkpoints/gpu "* ]]; then seen+="+mark"; fi; if [[ " $* " == *"/state"*".tar "* ]]; then seen+="+state"; fi
+if [[ " $* " == *"/checkpoints/gpu "* ]]; then seen+="+mark"; fi; if [[ " $* " == *"/state-1-1.tar "* ]]; then seen+="+old"; fi; if [[ " $* " == *"/state-2-2.tar "* ]]; then seen+="+new"; fi
 echo "${seen}" >> "${T}/order"
 SH
         chmod +x "${T}/bin/fsync"; PATH="${T}/bin:${PATH}"; export T PATH
         checkpoint_set gpu >/dev/null 2>&1; paste -sd' ' "${T}/order"
     )
 }
-assert_eq "UFS: the state and the phase first, then the mark; sync alone does not wait there" "ro+state rw+state ro+mark+state rw+mark+state" "$(_finish ufs)"
+# Each step waits for the one before: a copy of the state may never tell of packages that are
+# not on the disk yet, there is a whole copy at every moment, and the mark comes last
+assert_eq "UFS: packages, new copy, old copy, mark; sync alone does not wait there" "ro+old rw+old ro+old+new rw+old+new ro+new rw+new ro+mark+new rw+mark+new" "$(_finish ufs)"
 # Measured on UFS: of 40 files sync saved none, also three times and after a while, fsync all
-assert_eq "UFS with a file open for writing: every file and directory by itself" "fsync:rc.conf,local.sqlite,pkg,+state fsync:rc.conf,local.sqlite,pkg,+mark+state" "$(_finish ufs busy)"
-assert_eq "ZFS: the pool is told to write" "sync zroot+state sync zroot+mark+state" "$(_finish zfs)"
+assert_eq "UFS with a file open for writing: every file and directory by itself" "fsync:rc.conf,local.sqlite,pkg,+old fsync:rc.conf,local.sqlite,pkg,+old+new fsync:rc.conf,local.sqlite,pkg,+new fsync:rc.conf,local.sqlite,pkg,+mark+new" "$(_finish ufs busy)"
+assert_eq "ZFS: the pool is told to write" "sync zroot+old sync zroot+old+new sync zroot+new sync zroot+mark+new" "$(_finish zfs)"
 assert_eq "in /tmp of the medium: nothing of that" "" "$(_reset; mkdir -m 700 "${CHECKPOINT_DIR}"; FS_PROFILE=ufs; mount() { echo mount; }; checkpoint_set gpu 2>/dev/null)"
 
 echo "=== UFS after a power cut: back to the last finished phase ==="
 _reset; ( FS_PROFILE=ufs; mkdir -p "${T}/mnt/etc" "${T}/mnt/usr/local/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/boot"; umount() { :; }; mount() { :; }
-    echo 'sshd_enable="YES"' > "${T}/mnt/etc/rc.conf"; echo good > "${T}/mnt/var/db/pkg/local.sqlite"; echo x > "${T}/mnt/boot/loader.conf"
+    echo 'sshd_enable="YES"' > "${T}/mnt/etc/rc.conf"; echo good > "${T}/mnt/var/db/pkg/local.sqlite"; echo x > "${T}/mnt/boot/loader.conf"; echo y > "${T}/mnt/usr/local/etc/pkg.conf"
     TARGET_DISK=da0; save_progress_on_target; checkpoint_set gpu ) >/dev/null 2>&1
 assert_eq "the copy has the hashes in it: for root only" "-rw-------" "$(command ls -l "${_kept}"/state*.tar | cut -c1-10)"
 : > "${T}/mnt/etc/rc.conf"; echo damaged > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; echo new > "${T}/mnt/etc/new"
+: > "${T}/mnt/boot/loader.conf"; : > "${T}/mnt/usr/local/etc/doas.conf"; : > "${T}/mnt/usr/local/etc/pkg.conf"
 _state() { echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/var/db/pkg/local.sqlite") $(command ls "${T}/mnt/var/db/pkg" | wc -l | tr -d ' ')"; }
 ( FS_PROFILE=ufs _KEEP_DISK=0; restore_state ) >/dev/null 2>&1
 assert_eq "not outside --resume" " damaged 2" "$(_state)"
@@ -290,6 +321,7 @@ assert_eq "on ZFS as well: its database is on the disk before the files it tells
 : > "${T}/mnt/etc/rc.conf"; echo damaged > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; echo new > "${T}/mnt/etc/new"
 ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "settings and package database; its journal would undo that" 'sshd_enable="YES" good 1' "$(_state)"
+assert_eq "…of the loader and the packages too, and nothing empty is left there" "x y gone" "$(cat "${T}/mnt/boot/loader.conf" "${T}/mnt/usr/local/etc/pkg.conf" | paste -sd' ' -) $([[ -e "${T}/mnt/usr/local/etc/doas.conf" ]] && echo there || echo gone)"
 assert_eq "a file the phase that was cut off has left: gone, the package would keep an empty one" "gone" "$([[ -e "${T}/mnt/etc/new" ]] && echo there || echo gone)"
 echo "nameserver 1.1.1.1" > "${T}/mnt/etc/resolv.conf"; ( FS_PROFILE=ufs; mount() { :; }; save_state; echo "nameserver 9.9.9.9" > "${T}/mnt/etc/resolv.conf"; _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "the name servers are those of today" "nameserver 9.9.9.9" "$(cat "${T}/mnt/etc/resolv.conf")"
@@ -311,6 +343,37 @@ assert_eq "a file that cannot be deleted does not end it" "0" "$(echo x > "${T}/
 rm -f "${T}/mnt/etc/fixed"
 ( FS_PROFILE=ufs; mount() { :; }; echo two > "${T}/mnt/etc/second"; save_state ) >/dev/null 2>&1
 assert_eq "one copy at a time" "1" "$(compgen -G "${_kept}/state*" | wc -l | tr -d ' ')"
+# No package yet when the copy was made: then no database is what there was
+( cp -a "${_kept}" "${T}/kept.bak"; mv "${T}/mnt/var/db/pkg/local.sqlite" "${T}/db.bak"; FS_PROFILE=ufs; mount() { :; }; save_state; echo half > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "a database newer than the copy goes together with its journal" "" "$(command ls "${T}/mnt/var/db/pkg")"
+rm -rf "${_kept}"; mv "${T}/kept.bak" "${_kept}"; mv "${T}/db.bak" "${T}/mnt/var/db/pkg/local.sqlite"
+# Names and links that lead out of the new system
+mkdir -p "${T}/mnt/etc/a"$'\n'".." "${T}/outside/etc"; echo mine > "${T}/etc-live"; mkdir -p "${T}/mnt/etc/a"$'\n'"../.."; touch "${T}/mnt/etc/a"$'\n'"../etc-live" 2>/dev/null
+mv "${T}/mnt/usr/local" "${T}/local.bak"; echo mine > "${T}/outside/etc/foreign"; ln -s "${T}/outside" "${T}/mnt/usr/local"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "nothing outside of the new system is deleted" "mine mine" "$(cat "${T}/etc-live" 2>/dev/null || echo deleted) $(cat "${T}/outside/etc/foreign" 2>/dev/null || echo deleted)"
+rm "${T}/mnt/usr/local"; mv "${T}/local.bak" "${T}/mnt/usr/local"; rm -rf "${T}/mnt/etc/a"$'\n'".."
+echo "=== Started between the power cut and --resume ==="
+# _used <seed written by that start, or nothing> — what becomes of the settings made in it
+_used() {
+    ( FS_PROFILE=ufs; mount() { :; }; echo seed > "${T}/mnt/entropy"; echo 'a=1' > "${T}/mnt/etc/rc.conf"; save_state; mkdir -p "${T}/mnt/root"; rm -f "${T}/mnt/root/"*
+      echo 'a=2' > "${T}/mnt/etc/rc.conf"; echo net > "${T}/mnt/etc/wpa_supplicant.conf"; if [[ -n "${1:-}" ]]; then echo "$1" > "${T}/mnt/entropy"; fi
+      _was_started "${T}/mnt" && echo -n "started "; _KEEP_DISK=1; restore_state >/dev/null 2>&1
+      local kept; kept=$(compgen -G "${T}/mnt/root/before-resume-*.tar") || true
+      echo "$(cat "${T}/mnt/etc/rc.conf") $([[ -z "${kept}" ]] && echo nothing || echo "$(tar -xOf "${kept}" etc/rc.conf) $(tar -xOf "${kept}" etc/wpa_supplicant.conf) $(command ls -l "${kept}" | cut -c1-10)")" )
+}
+assert_eq "not started: nothing to keep" "a=1 nothing" "$(_used)"
+assert_eq "started: what was set up in it is kept, for root only" "started a=1 a=2 net -rw-------" "$(_used other)"
+assert_eq "and the question says so before anybody answers" "2" "$(sed -n '/^        resume)$/,/^            ;;$/p' "${SCRIPT_DIR}/install.sh" | grep -c 'RESUME_WAS_STARTED\|before-resume')"
+_reset; _ufs da0p2 da0 "${STARTED}"; echo new > "${D}/da0p2/entropy"; echo "1 2" > "${D}/da0p2/var/db/freebsd-installer/boot-seed"
+assert_eq "found out during the look at the disk" "1" "$( ( resume_interrupted >/dev/null 2>&1; echo "${RESUME_WAS_STARTED}" ) )"
+
+echo "=== The settings on the disk are the only ones ==="
+assert_eq "replaced only once the new ones are written, and not at all for nothing" "ro:one+new two / one" "$(
+    _reset; mkdir -p "${T}/mnt/etc" "${_kept}/checkpoints"; ( FS_PROFILE=ufs CHECKPOINT_DIR="${_kept}/checkpoints"; config_save() { echo "${WHAT}" > "$1"; }; save_state() { :; }
+    mount() { echo -n "$3:$(cat "${_kept}/freebsd-installer.conf")$([[ -s "${_kept}/new.conf" ]] && echo +new) "; }; echo one > "${_kept}/freebsd-installer.conf"
+    WHAT=two save_progress_on_target; echo -n "$(cat "${_kept}/freebsd-installer.conf") / "; echo one > "${_kept}/freebsd-installer.conf"; WHAT=one save_progress_on_target; cat "${_kept}/freebsd-installer.conf" ) 2>/dev/null)"
+_reset; ( FS_PROFILE=ufs; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg"; mount() { :; }; echo good > "${T}/mnt/var/db/pkg/local.sqlite"; TARGET_DISK=da0; save_progress_on_target ) >/dev/null 2>&1
+
 touch "${_kept}/checkpoints/finalize"; echo later > "${T}/mnt/etc/rc.conf"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "a system that is finished is not taken back" "later" "$(cat "${T}/mnt/etc/rc.conf")"
 assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"
@@ -340,6 +403,20 @@ _dry=$(cd "${T}" && TMPDIR="${T}/tmp" CHECKPOINT_DIR="${T}/real-progress" bash -
     DRY_RUN=1; own_dry_run_dir; checkpoint_set bsdinstall >/dev/null 2>&1; [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo -n "inside "; remove_dry_run_dir; [[ -e "${CHECKPOINT_DIR}" ]] || echo gone' _ "${SCRIPT_DIR}" 2>/dev/null) || true
 assert_eq "its phases are marked in a directory of its own, deleted at the end" "inside gone no" "${_dry} $([[ -e "${T}/real-progress" ]] && echo yes || echo no)"
 assert_eq "…set up before anything is marked, taken away in the exit trap" "1 1" "$(sed -n '/^main()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c own_dry_run_dir) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_dry_run_dir)"
+
+echo "=== The way out ==="
+_out=$(cd "${T}" && bash -c 'dir="$1"; T="$2"; shift 2
+    eval "$(sed "/^main \"\$@\"/d; s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"${dir}\"|" "${dir}/install.sh")"; trap - EXIT INT TERM ERR
+    zpool() { echo "zpool $*"; }; umount() { :; }; mkdir -p "${T}/copy" "${T}/look"; touch "${T}/copy/freebsd-installer.conf"; _RESUME_COPY="${T}/copy" _PROBE_DIR="${T}/look" _PROBE_POOL=look_1
+    cleanup 2>/dev/null; [[ -e "${T}/copy" ]] || echo "no hashes"' _ "${SCRIPT_DIR}" "${T}" 2>/dev/null | paste -sd'|' -) || true
+assert_eq "the pool that was looked at is let go, the copy with the hashes deleted" "zpool export -f look_1|no hashes" "${_out}"
+# _strangers <mode> [owner] — do checkpoints in /tmp that anybody could have made count?
+_strangers() {
+    ( _reset; mkdir -m "$1" "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; _KEEP_DISK=0; owner="${2:-}"; validate_config() { :; }; dialog_yesno() { echo -n "asked "; return 0; }
+      if [[ -n "${owner}" ]]; then command() { if [[ "$1" == ls ]]; then builtin command "$@" | sed "s/ $(id -u) / ${owner} /"; else builtin command "$@"; fi; }; fi
+      _run_phase() { if [[ "$1" == bsdinstall ]]; then [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skipped || echo "not skipped"; fi; }; screen_progress 2>/dev/null )
+}
+assert_eq "ours; writable for all; of somebody else" "asked skipped / not skipped / not skipped" "$(_strangers 700) / $(_strangers 777) / $(_strangers 700 4242)"
 
 echo "=== What stays behind ==="
 assert_eq "on UFS the hashes are gone for good only once that is written" "ro rw" "$(_reset; mkdir -p "${T}/mnt/var/db/freebsd-installer"; : > "${T}/order"; FS_PROFILE=ufs; mount() { echo "$3" >> "${T}/order"; }; sync() { :; }; forget_progress_on_target; paste -sd' ' "${T}/order")"
