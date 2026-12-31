@@ -293,17 +293,34 @@ SETUP
 # disable its swap, unmount ${MOUNTPOINT}, clear stale GPT/ZFS labels. bsdinstall
 # auto-ZFS also gpart-destroys, but a half-finished previous run can leave an
 # imported pool / labels that make it fail — so we clean first. Idempotent.
-_is_on_target() { [[ "$(_id_of_pool_on "${TARGET_DISK#/dev/}" "$2" || true)" == "$1" ]]; }
+# _pool_uses_target <imported pool> — Is one of its devices on the disk that gets erased?
+_pool_uses_target() {
+    local dev
+    for dev in $(zpool list -v -H -P "$1" 2>/dev/null | awk '$1 ~ "^/dev/" { print $1 }' || true); do
+        if [[ "$(_disk_of "${dev}")" == "${TARGET_DISK#/dev/}" ]]; then return 0; fi
+    done
+    return 1
+}
 
-# free_pool_name <wanted> — That name, or with a number behind it when a pool on another
-# disk has it. bsdinstall stops at a question then, also when nobody is there to answer.
+# free_pool_name <wanted> [names that are taken] — That name, or with a number behind it.
+# bsdinstall stops at a question when it is taken, also when nobody is there to answer.
 free_pool_name() {
-    local name="$1" n=2 id other taken=" "
-    while read -r id other; do
-        if [[ -n "${id}" ]] && ! _is_on_target "${id}" "${other}"; then taken+="${other} "; fi
-    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true; _pools_to_look_into)"
-    while [[ "${taken}" == *" ${name} "* ]]; do name="$1${n}"; n=$(( n + 1 )); done
+    local name="$1" n=2 taken="${2-$(zpool list -H -o name 2>/dev/null || true; _pools_to_look_into | cut -d' ' -f2)}"
+    while grep -qxF -- "${name}" <<< "${taken}"; do name="$1${n}"; n=$(( n + 1 )); done
     echo "${name}"
+}
+
+# pool_name_expected <wanted> — For the summary, before the disk is erased: a pool stays
+# when a part of it is on another disk
+pool_name_expected() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then echo "$1"; return 0; fi
+    local name dev taken=""
+    while read -r name dev; do
+        if [[ -n "${name}" && "$(_disk_of "${dev}")" != "${TARGET_DISK#/dev/}" ]]; then taken+="${name}"$'\n'; fi
+    done <<< "$(for name in $(zpool list -H -o name 2>/dev/null || true); do zpool list -v -H -P "${name}" 2>/dev/null | awk -v n="${name}" '$1 ~ "^/dev/" { print n, $1 }' || true; done
+        zpool import 2>/dev/null | awk '$1 == "pool:" { n = $2; inside = 0 } $1 == "config:" { inside = 1; next }
+            inside && NF > 1 && $1 != n && $1 !~ /^(mirror|raidz[0-9]*|draid.*|replacing|spare)-[0-9]+$/ { print n, $1 }' || true)"
+    free_pool_name "$1" "${taken}"
 }
 
 # _choose_pool_name — For the pool that is about to be made
@@ -342,10 +359,10 @@ bsdinstall_wipe_target() {
     einfo "Preparing ${TARGET_DISK} for install (wipe)..."
     swapoff -a 2>/dev/null || true
     # Only what is on this disk: a pool on another one can have the same name
-    local id name
-    while read -r id name; do
-        if [[ -n "${id}" ]] && _is_on_target "${id}" "${name}"; then zpool export -f "${name}" 2>/dev/null || true; fi
-    done <<< "$(zpool list -H -o guid,name 2>/dev/null || true)"
+    local pool
+    for pool in $(zpool list -H -o name 2>/dev/null || true); do
+        if _pool_uses_target "${pool}"; then zpool export -f "${pool}" 2>/dev/null || true; fi
+    done
     umount -f "${MOUNTPOINT}/dev" 2>/dev/null || true
     umount -f "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
     umount -f "${MOUNTPOINT}" 2>/dev/null || true
@@ -365,10 +382,11 @@ remove_bsdinstall_script() {
 
 # bsdinstall_run — wipe + execute the scripted install.
 bsdinstall_run() {
+    bsdinstall_wipe_target
+    # Only now: what is left has its name, whatever disks it was on
     _choose_pool_name
     bsdinstall_generate_script
-    _TARGET_MOUNTED=1     # from here on the pool and the mounts are of this process
-    bsdinstall_wipe_target
+    _TARGET_MOUNTED=1     # from here on the pool of that name and the mounts are of this process
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
         einfo "[DRY-RUN] would run: bsdinstall script ${BSDINSTALL_SCRIPT}"
         einfo "[DRY-RUN] generated script:"

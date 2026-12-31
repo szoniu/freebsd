@@ -246,8 +246,8 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
 - **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
   `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
 - **A name of a pool says nothing about whose it is.** `free_pool_name` takes `zroot2` when another disk has a `zroot`
-  (bsdinstall stops at a question otherwise), and before a disk is erased only the pools on it are exported: by name it
-  would take one from another disk by force. The name used is noted in `base-system` next to the checkpoints.
+  (bsdinstall stops at a question otherwise), after the disk is erased: the other half of a mirror keeps the name. Before
+  that only the pools with a device on it are exported: by name it would take one from another disk by force. The name used is noted in `base-system` next to the checkpoints.
 - **A pool is imported by its number, read from the label on `TARGET_DISK`** (`zdb -l`), also without `--resume`: another
   disk can have a `zroot`, and that there is only one of them does not say whose it is.
 - **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.

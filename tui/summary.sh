@@ -44,7 +44,7 @@ screen_summary() {
     summary+="Boot mode:    ${BOOT_TYPE:-auto}\n"
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
         local wanted="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT:-zroot}}" pool
-        pool=$(free_pool_name "${wanted}")
+        pool=$(pool_name_expected "${wanted}")
         summary+="Filesystem:   ZFS (pool ${pool}, ${ZFS_VDEV_TYPE:-stripe} vdev)\n"
         if [[ "${pool}" != "${wanted}" ]]; then summary+="              ${wanted} is the name of a pool on another disk\n"; fi
         summary+="Boot envs:    bectl (snapshots + rollback)\n"
