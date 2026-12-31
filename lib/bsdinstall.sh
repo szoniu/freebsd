@@ -335,7 +335,20 @@ bsdinstall_run() {
 }
 
 # _mounted_at <directory> — Is anything mounted there?
-_mounted_at() { mount | grep -F " on $1 (" >/dev/null; }
+_mounted_at() { [[ -n "$(_source_of "$1")" ]]; }
+# _source_of <directory> — What is mounted there: a dataset or a device
+_source_of() { mount -p | awk -v d="$1" '$2 == d { s = $1 } END { print s }'; }
+
+# _target_is_free_or <pattern> — Nothing but the target may be mounted at the mount point:
+# everything after this writes there
+_target_is_free_or() {
+    local source
+    source=$(_source_of "${MOUNTPOINT}")
+    # shellcheck disable=SC2053  # a pattern
+    if [[ -n "${source}" && "${source}" != $1 ]]; then
+        die "${source} is mounted at ${MOUNTPOINT}, and it is not the new system. Unmount it and run the installer again. Nothing was changed."
+    fi
+}
 
 # bsdinstall_mount_target — re-import/re-mount the freshly installed system at
 # ${MOUNTPOINT} so our post-install chroot phases can run. bsdinstall unmounts on
@@ -349,7 +362,12 @@ bsdinstall_mount_target() {
     mkdir -p "${MOUNTPOINT}"
     if [[ "${FS_PROFILE}" == "zfs" ]]; then
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
-        if ! zpool list "${pool}" >/dev/null 2>&1; then
+        _target_is_free_or "${pool}/*"
+        if zpool list "${pool}" >/dev/null 2>&1; then
+            if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null)" != "${RESUME_POOL_ID}" ]]; then
+                die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
+            fi
+        else
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
@@ -380,6 +398,7 @@ bsdinstall_mount_target() {
     else
         local root_part esp_part
         root_part="$(_resolve_part_by_type freebsd-ufs)"
+        _target_is_free_or "/dev/${root_part:-none}"
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
             # After a power cut it is not clean, and would not be mounted for writing
             if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -y "/dev/${root_part}"; fi

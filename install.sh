@@ -264,8 +264,9 @@ main() {
             if [[ -z "${_RESUME_COPY}" ]]; then config_load "${CONFIG_FILE}"; fi
             deserialize_detected_oses
             finalize_config
-            if [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
-                dialog_msgbox "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nIt goes on where it stopped. The disk is not partitioned again." || true
+            # From here on the disk is written to, and programs on it are run
+            if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && ! dialog_yesno "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nGo on where it stopped? The disk is not partitioned again."; then
+                die "Not resumed. Nothing was changed."
             fi
             screen_progress
             run_post_install

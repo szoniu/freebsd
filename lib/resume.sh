@@ -44,6 +44,8 @@ forget_progress_on_target() {
 progress_state() {
     local dir="$1${RESUME_DIR_ON_TARGET}"
     if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
+    # Made by us they are no links; on somebody else's disk one can lead anywhere
+    if [[ -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" ]]; then return 0; fi
     if [[ -f "${dir}/checkpoints/finalize" ]]; then echo "finished"; else echo "unfinished"; fi
 }
 

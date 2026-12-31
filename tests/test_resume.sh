@@ -121,6 +121,9 @@ assert_eq "settings that cannot be trusted" "yes" "$([[ "$(cat <(_resume) "${T}/
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; touch "${D}/111.broken"; _pool 222 zroot da0p3 da0 "${STARTED}"
 assert_eq "a pool that cannot be imported does not hide the next one" "keep=1 disk=da0 host=box-222 done=bsdinstall,gpu pool=222" "$(_resume)"
 
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-installer/freebsd-installer.conf" "${D}/elsewhere"; ln -s "${D}/elsewhere" "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+assert_eq "a link in the place of the settings is not followed" "No interrupted installation" "$(_resume | cut -c1-27)"
+
 echo "=== Two of them ==="
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; _pool 222 zroot da0p3 da0 "${STARTED}"
 assert_eq "nobody to ask: stops" "More than one interrupted installation was found" "$(_resume | cut -c1-48)"
@@ -133,6 +136,29 @@ assert_eq "the chosen one is mounted by its number, both are called zroot" "zpoo
     _pool 1 x x -; : > "${T}/calls"; zpool() { echo "zpool $*" >> "${T}/calls"; if [[ "$1" == list ]]; then return 1; fi; }
     FS_PROFILE=zfs TARGET_DISK=da0 RESUME_POOL_ID=222; bsdinstall_mount_target >/dev/null 2>&1 || true; grep 'import' "${T}/calls")"
 
+echo "=== Something else is in the way of the target ==="
+# _mount <profile> <guid of an imported zroot, or -> <what is mounted at the target, or -> — what is mounted, or why not
+_mount() {
+    (
+        : > "${T}/calls"; FS_PROFILE="$1" TARGET_DISK=da0 _KEEP_DISK=1 guid="$2" there="$3"
+        if [[ "$1" == zfs ]]; then RESUME_POOL_ID=222; fi
+        zpool() { echo "zpool $*" >> "${T}/calls"; case "$1" in list) [[ "${guid}" != - ]] ;; get) if [[ "$*" == *guid* ]]; then echo "${guid}"; else echo zroot/ROOT/default; fi ;; import) guid=222 ;; esac; }
+        zfs() { echo "zfs $*" >> "${T}/calls"; }; fsck_ufs() { echo "fsck_ufs $*" >> "${T}/calls"; }
+        _resolve_part_by_type() { if [[ "$1" == freebsd-ufs ]]; then echo da0p2; fi; }
+        mount() { if [[ $# -gt 0 && "$1" != -p ]]; then echo "mount $*" >> "${T}/calls"; elif [[ "${there}" != - ]]; then
+            if [[ $# -eq 0 ]]; then echo "${there} on ${MOUNTPOINT} (${FS_PROFILE}, local)"; else echo "${there} ${MOUNTPOINT} fs rw 0 0"; fi; fi; }
+        bsdinstall_mount_target > "${T}/out" 2>&1; grep -E '^(zpool import|zfs mount zroot|mount /dev/da0p2|fsck)' "${T}/calls" | cut -d' ' -f1-2 | paste -sd, -
+    ) || grep -oE 'Another pool|is mounted at' "${T}/out" | head -1
+}
+assert_eq "nothing: imported and mounted" "zpool import,zfs mount" "$(_mount zfs - -)"
+assert_eq "the same pool is imported already" "zfs mount" "$(_mount zfs 222 -)"
+assert_eq "another pool with this name is imported: stops" "Another pool" "$(_mount zfs 999 -)"
+assert_eq "somebody else's filesystem at the mount point: stops" "is mounted at" "$(_mount zfs 222 tank/data)"
+assert_eq "the target itself: goes on" "" "$(_mount zfs 222 zroot/ROOT/default)"
+assert_eq "UFS: checked, then mounted" "fsck_ufs -y,mount /dev/da0p2" "$(_mount ufs - -)"
+assert_eq "UFS: mounted already" "" "$(_mount ufs - /dev/da0p2)"
+assert_eq "UFS: something else is there: stops, before any fsck" "is mounted at" "$(_mount ufs - /dev/da9p1)"
+
 echo "=== The same session ==="
 _reset; mkdir -p "${T}/mnt/var/db"; cp -a "${D}/." "${T}/nothing" 2>/dev/null || true; _system killed vtbd1 "${STARTED}"; cp -a "${D}/killed/." "${T}/mnt/"
 assert_eq "killed, and the target is still mounted: nothing is imported" "keep=1 disk=vtbd1 host=box-killed done=bsdinstall,gpu pool= |" "$(_resume) |$(grep import "${T}/calls" || true)"
@@ -140,6 +166,22 @@ _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; 
 assert_eq "stopped before the first mount: the checkpoints of this session" "keep=1 done=bsdinstall" "$(_resume | sed 's/ disk=.*done/ done/; s/ pool=.*//')"
 chmod 777 "${CHECKPOINT_DIR}"
 assert_eq "…but not when anybody could have made them" "No interrupted installation" "$(_resume | cut -c1-27)"
+
+echo "=== Somebody at the keyboard is asked, before anything is written ==="
+# _asked <answer> — the last lines of install.sh --resume with the phases replaced
+_asked() {
+    (
+        _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"
+        eval "resume_mode() { $(sed -n '/^        resume)$/,/^            ;;$/p' "${SCRIPT_DIR}/install.sh" | sed '1d;$d') ; }"
+        CONFIG_GIVEN=0 NON_INTERACTIVE=0; is_root() { return 0; }; init_dialog() { :; }; deserialize_detected_oses() { :; }; finalize_config() { :; }
+        dialog_yesno() { echo "asked: $2" | grep -o 'asked\|vtbd1\|box-111' | paste -sd' ' -; return "$1"; }; eval "$(declare -f dialog_yesno | sed "s/return \"\$1\"/return $1/")"
+        screen_progress() { echo phases; }; run_post_install() { :; }
+        resume_mode 2>"${T}/out"
+    ) | paste -sd' ' - || true
+}
+assert_eq "Yes: goes on" "asked vtbd1 box-111 phases" "$(_asked 0)"
+assert_eq "No: stops" "asked vtbd1 box-111" "$(_asked 1)"
+assert_eq "Esc: stops" "asked vtbd1 box-111" "$(_asked 128)"
 
 echo "=== --resume never partitions ==="
 assert_eq "the phase that would refuses" "yes" "$( ( _KEEP_DISK=1 TARGET_DISK=da0; bsdinstall_run() { echo WIPED; }; _phase_bsdinstall ) > "${T}/out" 2>&1 || true; grep -q 'never partitions' "${T}/out" && ! grep -q WIPED "${T}/out" && echo yes || echo no)"
