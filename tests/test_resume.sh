@@ -273,7 +273,7 @@ SH
 assert_eq "UFS: the state and the phase first, then the mark; sync alone does not wait there" "ro+state rw+state ro+mark+state rw+mark+state" "$(_finish ufs)"
 # Measured on UFS: of 40 files sync saved none, also three times and after a while, fsync all
 assert_eq "UFS with a file open for writing: every file and directory by itself" "fsync:rc.conf,local.sqlite,pkg,+state fsync:rc.conf,local.sqlite,pkg,+mark+state" "$(_finish ufs busy)"
-assert_eq "ZFS: the pool is told to write, it needs no copy" "sync zroot sync zroot+mark" "$(_finish zfs)"
+assert_eq "ZFS: the pool is told to write" "sync zroot+state sync zroot+mark+state" "$(_finish zfs)"
 assert_eq "in /tmp of the medium: nothing of that" "" "$(_reset; mkdir -m 700 "${CHECKPOINT_DIR}"; FS_PROFILE=ufs; mount() { echo mount; }; checkpoint_set gpu 2>/dev/null)"
 
 echo "=== UFS after a power cut: back to the last finished phase ==="
@@ -285,6 +285,9 @@ assert_eq "the copy has the hashes in it: for root only" "-rw-------" "$(command
 _state() { echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/var/db/pkg/local.sqlite") $(command ls "${T}/mnt/var/db/pkg" | wc -l | tr -d ' ')"; }
 ( FS_PROFILE=ufs _KEEP_DISK=0; restore_state ) >/dev/null 2>&1
 assert_eq "not outside --resume" " damaged 2" "$(_state)"
+( FS_PROFILE=zfs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
+assert_eq "on ZFS as well: its database is on the disk before the files it tells of are" 'sshd_enable="YES" good 1' "$(_state)"
+: > "${T}/mnt/etc/rc.conf"; echo damaged > "${T}/mnt/var/db/pkg/local.sqlite"; echo hot > "${T}/mnt/var/db/pkg/local.sqlite-journal"; echo new > "${T}/mnt/etc/new"
 ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "settings and package database; its journal would undo that" 'sshd_enable="YES" good 1' "$(_state)"
 assert_eq "a file the phase that was cut off has left: gone, the package would keep an empty one" "gone" "$([[ -e "${T}/mnt/etc/new" ]] && echo there || echo gone)"

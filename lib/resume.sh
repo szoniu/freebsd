@@ -65,9 +65,11 @@ _state_file() {
 }
 _state_sum() { cksum < "$1" | awk '{ print $1 "-" $2 }'; }
 
-# save_state — UFS only: a point to go back to. ZFS comes back in a consistent one by itself
+# save_state — A point to go back to. After a power cut the package database is not what is
+# on the disk: damaged on UFS, and on ZFS ahead of it. pkg has it written at once and the
+# files seconds later, so 256 files were empty and their packages "installed".
 save_state() {
-    if [[ "${DRY_RUN:-0}" == "1" || "${FS_PROFILE:-zfs}" == "zfs" ]]; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" part name
     local -a parts=()
     for part in "${_STATE_PARTS[@]}"; do if [[ -e "${MOUNTPOINT}/${part}" ]]; then parts+=("${part}"); fi; done
@@ -85,7 +87,7 @@ save_state() {
 # restore_state — The other half, for --resume. Packages of the phase that was cut off are
 # unknown again, so it installs all of them anew, over whatever half of them is there.
 restore_state() {
-    if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" ]]; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" ]]; then return 0; fi
     # Every phase is done, and the system may have been in use since
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file

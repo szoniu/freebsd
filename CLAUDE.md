@@ -228,11 +228,12 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
 - **A phase is on the disk before it is marked as done** (`make_it_last`): `zpool sync`, and on UFS read-only and back,
   because `sync` there saves nothing for up to half a minute (measured on a raw disk: 0 of 40 files after `sync` and
   5 s, 40 of 40 this way). With a file open for writing read-only is refused; then `fsync` on every file and directory.
-- **On UFS every mark comes with `state-<checksum>.tar`** (`save_state`: `/etc`, `/usr/local/etc`, `loader.conf`, the package
-  database), and `--resume` goes back to it: the phase that was cut off installs its packages anew. Tried on one disk, cut
-  off in a long phase: with it the installation was completed, without it `pkg` said "database disk image is malformed".
-  Files in `etc` that came later are deleted first (`pkg` keeps an empty one), `resolv.conf` is that of today. ZFS comes
-  back in a consistent state by itself.
+- **Every mark comes with `state-<checksum>.tar`** (`save_state`: `/etc`, `/usr/local/etc`, `loader.conf`, the package
+  database), and `--resume` goes back to it: the phase that was cut off installs its packages anew. Without it, cut off in
+  a long phase: on UFS `pkg` said "database disk image is malformed", on ZFS the installation was completed with 256
+  files damaged, because the database is written at once and the files seconds later. Files in `etc` that came later are
+  deleted first (`pkg` keeps an empty one), `resolv.conf` is that of today. After a trial count `pkg check -sa`, a system
+  that starts proves nothing.
 - **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing
   QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.
 - **Nothing found ends with a message**, not with a new installation: encrypted and closed (GELI: `geli attach`
