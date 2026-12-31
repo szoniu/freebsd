@@ -433,7 +433,6 @@ bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backen
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
 bash tests/test_own_names.sh     # labels no other disk has: the ESP that is formatted, the fstab
-||||||| 52b3641
 bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
 bash tests/test_interrupted.sh   # menu after a failure, a second installer, the log, going on in the same session
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)

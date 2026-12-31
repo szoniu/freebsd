@@ -42,6 +42,7 @@ may_be_erased() {
     local why answer
     why=$(disk_refusal "${TARGET_DISK}")
     if [[ -z "${why}" && "${FS_PROFILE:-zfs}" == "zfs" ]]; then why=$(zfs_refusal "${TARGET_DISK}"); fi
+    if [[ -z "${why}" ]]; then why=$(size_refusal "${TARGET_DISK}" "$([[ "${SWAP_TYPE:-none}" != "partition" ]] || echo "${SWAP_SIZE_MIB:-0}")"); fi
     if [[ -n "${why}" ]]; then die "${why} Nothing was changed."; fi
     # --install has no wizard, and the name in its file can belong to another disk by now
     if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] || disk_is_blank "${TARGET_DISK}"; then return 0; fi
@@ -111,14 +112,17 @@ screen_progress() {
     done
     if (( completed > 0 )) && [[ "${_KEEP_DISK}" != "1" ]]; then
         local rc=0
-        # Nobody to ask: going on erases nothing
-        if [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
+        # Nobody to ask: going on erases nothing. Only when that is not what is wanted now, and
+        # --erase says that the disk may go, it starts over.
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+            if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] && ! _base_system_fits; then rc=1; fi
+        else
             dialog_yesno "Resume installation" \
                 "The base system was installed by a run before this one, in this session.\n\nGo on where it left off? The disk is not erased then. (No starts over: the disk is erased and everything is installed again.)" || rc=$?
         fi
         case "${rc}" in
             0) einfo "Resuming — ${completed} phase(s) already done"
-               if checkpoint_reached "bsdinstall"; then _use_base_settings; fi ;;
+               if checkpoint_reached "bsdinstall"; then _use_base_system; _use_base_settings; fi ;;
             # First the question, or a "no" to it loses what is done: these marks are all
             # there is until the new system has been mounted
             1) may_be_erased

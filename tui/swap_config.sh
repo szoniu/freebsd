@@ -59,6 +59,11 @@ screen_swap_config() {
     if [[ -z "${size}" ]]; then
         return "${TUI_BACK}"
     fi
+    local why; why=$(size_refusal "${TARGET_DISK:-}" "${size}")
+    if [[ -n "${why}" ]]; then
+        dialog_msgbox "Too Large for This Disk" "${why}\n\nChoose a smaller swap, or none." || true
+        screen_swap_config; return
+    fi
     SWAP_SIZE_MIB="${size}"
     export SWAP_SIZE_MIB
 

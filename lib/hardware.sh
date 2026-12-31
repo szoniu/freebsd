@@ -381,7 +381,7 @@ _boot_disks() {
 # Asked when the disk is chosen, and again right before it is erased: --install never comes
 # past the first. Each reason goes when what is behind it is put right.
 disk_refusal() {
-    local disk="$1" medium size swap=0 need
+    local disk="$1" medium
     if [[ -z "${disk}" || " $(_all_disks) " != *" ${disk} "* ]]; then
         echo "'${disk}' is not the name of a whole disk. There are: $(_all_disks)."
         return 0
@@ -391,12 +391,17 @@ disk_refusal() {
         echo "${disk} is the disk this installer runs from."
         return 0
     fi
-    # bsdinstall finds that out as well, once the disk is erased
-    size=$(geom disk list "${disk}" 2>/dev/null | awk '$1 == "Mediasize:" && !n++ { print $2 }' || true)
-    if [[ "${SWAP_TYPE:-none}" == "partition" && "${SWAP_SIZE_MIB:-0}" =~ ^[0-9]+$ ]]; then swap="${SWAP_SIZE_MIB:-0}"; fi
-    need=$(( FREEBSD_MIN_SIZE_MIB + ESP_SIZE_MIB + swap ))
+}
+
+# size_refusal <disk> [MiB of swap] — bsdinstall finds that out as well, once the disk is
+# erased. Without the swap when the disk is chosen: that comes later, and can be made smaller.
+size_refusal() {
+    local size swap="${2:-0}" need
+    size=$(geom disk list "$1" 2>/dev/null | awk '$1 == "Mediasize:" && !n++ { print $2 }' || true)
+    if [[ ! "${swap}" =~ ^[0-9]+$ ]]; then swap=0; fi
+    need=$(( FREEBSD_MIN_SIZE_MIB + swap ))
     if [[ "${size}" =~ ^[0-9]+$ ]] && (( size / 1048576 < need )); then
-        echo "${disk} has $(( size / 1048576 )) MiB, and ${need} are needed (${swap} of them for the swap)."
+        echo "$1 has $(( size / 1048576 )) MiB, and ${need} are needed (${swap} of them for the swap)."
     fi
 }
 

@@ -17,7 +17,8 @@ must() { local _TRY_MUST=1; try "$@"; }
 # try — Execute a command with interactive recovery on failure
 # Usage: try "description" command [args...]
 try() {
-    local desc="$1"
+    local desc="$1" needed="${_TRY_MUST:-0}"
+    local _TRY_MUST=0      # not for a try inside of the command
     shift
 
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
@@ -72,7 +73,7 @@ try() {
         # command again is a choice of its own, and for bsdinstall it erases the disk
         local choice
         while true; do
-            choice=$(_ask_after_failure "${desc}") || choice="abort"
+            choice=$(_ask_after_failure "${desc}" "${needed}") || choice="abort"
             case "${choice}" in
                 shell)
                     ewarn "Dropping to shell. Type 'exit' to return to installer."
@@ -80,7 +81,9 @@ try() {
                     ;;
                 log)
                     local _tmplog
-                    if _tmplog=$(mktemp); then
+                    if ! command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
+                        tail -50 "${LOG_FILE}" > /dev/tty || true
+                    elif _tmplog=$(mktemp); then
                         tail -50 "${LOG_FILE}" > "${_tmplog}" 2>/dev/null || true
                         dialog_textbox "Log (last 50 lines)" "${_tmplog}" || true
                         rm -f "${_tmplog}" 2>/dev/null
@@ -107,7 +110,7 @@ try() {
     done
 }
 
-# _ask_after_failure <description> — The menu; prints what was chosen
+# _ask_after_failure <description> <1: without "continue"> — The menu; prints what was chosen
 _ask_after_failure() {
     local -a items=(
         "retry"    "Retry the command"
@@ -116,7 +119,7 @@ _ask_after_failure() {
         "log"      "View last 50 lines of log"
         "abort"    "Abort installation"
     )
-    if [[ "${_TRY_MUST:-0}" == "1" ]]; then unset 'items[4]' 'items[5]'; items=("${items[@]}"); fi
+    if [[ "$2" == "1" ]]; then unset 'items[4]' 'items[5]'; items=("${items[@]}"); fi
     if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
         dialog_menu "Command Failed: $1" "${items[@]}"
         return
@@ -127,11 +130,12 @@ _ask_after_failure() {
     echo "" >&2
     echo "=== FAILED: $1 ===" >&2
     for (( n = 0; n < ${#items[@]}; n += 2 )); do echo "  ${items[n]} — ${items[n+1]}" >&2; done
-    read -r -p "Choice (first letter): " reply < /dev/tty || return 1
-    for (( n = 0; n < ${#items[@]}; n += 2 )); do
-        if [[ -n "${reply}" && "${items[n]}" == "${reply}"* ]]; then echo "${items[n]}"; return 0; fi
+    while true; do      # Enter alone or a slip of the finger is no answer
+        read -r -p "Choice (first letter): " reply < /dev/tty || return 1
+        for (( n = 0; n < ${#items[@]}; n += 2 )); do
+            if [[ -n "${reply}" && "${items[n]}" == "${reply,,}"* ]]; then echo "${items[n]}"; return 0; fi
+        done
     done
-    return 1
 }
 
 # countdown — Display a countdown timer

@@ -28,7 +28,15 @@ config_save() {
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${new}"
+        echo "# end"
+    } > "${new}" || true
+    # The last line is missing when there was no room for it. Half of the settings do not
+    # replace the whole, and the hashes in them are not left behind.
+    if [[ "$(tail -n 1 "${new}" 2>/dev/null)" != "# end" ]]; then
+        rm -f "${new}"
+        eerror "No room for ${file}"
+        return 1
+    fi
     mv -f "${new}" "${file}"
 
     einfo "Configuration saved to ${file}"
@@ -270,7 +278,8 @@ validate_config() {
     fi
 
     # One disk, one vdev. With mirror or raidz zfsboot found too few disks, after the wipe.
-    if [[ -n "${ZFS_VDEV_TYPE:-}" && "${ZFS_VDEV_TYPE}" != "stripe" ]]; then
+    # Nothing reads it with UFS, and --resume makes no pool.
+    if [[ "${_KEEP_DISK:-0}" != "1" && "${FS_PROFILE:-}" == "zfs" && -n "${ZFS_VDEV_TYPE:-}" && "${ZFS_VDEV_TYPE}" != "stripe" ]]; then
         errors+=("ZFS_VDEV_TYPE='${ZFS_VDEV_TYPE}' — must be stripe: this version installs to one disk")
     fi
 

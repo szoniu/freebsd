@@ -344,7 +344,7 @@ _other_installer() {
     local pid=""
     if [[ -s "${INSTALLER_PID_FILE}" ]]; then pid=$(<"${INSTALLER_PID_FILE}"); fi
     if [[ "${pid}" =~ ^[0-9]+$ && "${pid}" != "$$" ]] && kill -0 "${pid}" 2>/dev/null &&
-       [[ "$(ps -o command= -p "${pid}" 2>/dev/null)" == *install.sh* ]]; then
+       [[ "$(ps -o command= -p "${pid}" 2>/dev/null)" =~ (^|/)(ba)?sh\ (.*/)?install\.sh(\ |$) ]]; then      # not an editor
         echo "install.sh (${pid}) "
     fi
 }

@@ -47,9 +47,15 @@ assert_eq "continue is remembered" "run asks(rscla) goes on, skipped 1" "$(_menu
 assert_eq "Esc stops" "run asks(rscla) stops" "$(_menu try 9)"
 assert_eq "a step nothing can do without: no continue" "run asks(rsla) stops" "$(_menu must 9 abort)"
 assert_eq "…that is not left on for the next one" "run asks(rsla) run goes on, skipped 0 / run asks(rscla) stops" "$(_menu must 1 retry) / $(_menu try 9 abort)"
+assert_eq "…nor for one inside of it" "asks(rscla)" "$( ( _has_terminal() { :; }; DIALOG_CMD=true; dialog_menu() { shift; echo "asks($(for (( i = 1; i <= $#; i += 2 )); do echo -n "${!i:0:1}"; done))" >> "${T}/did"; echo abort; }; : > "${T}/did"; inner() { try "inner" false; }; must "outer" inner ) >/dev/null 2>&1; head -1 "${T}/did")"
 assert_eq "nobody at the terminal: stops, and does not ask" "run stops" "$(NO_TTY=1 _menu try 9)"
-assert_eq "no window can be shown: by letter, without continue where it is not offered" "retry shell none abort" \
-    "$( ( DIALOG_CMD=/no/such/program _TRY_MUST=1; for a in r s c a; do printf '%s\n' "${a}" > "${T}/key"; eval "$(declare -f _ask_after_failure | sed "s|/dev/tty|${T}/key|")"; _ask_after_failure x 2>/dev/null || echo none; done ) | paste -sd' ' -)"
+# _letters <1: without continue> <typed>... — the menu without a program for windows
+_letters() { ( needed="$1"; shift; typed=("$@"); echo 0 > "${T}/n"; DIALOG_CMD=/no/such/program
+    read() { local n; n=$(cat "${T}/n"); echo $(( n + 1 )) > "${T}/n"; [[ ${n} -lt ${#typed[@]} ]] || return 1; reply="${typed[n]}"; }
+    eval "$(declare -f _ask_after_failure | sed 's|< /dev/tty||')"; _ask_after_failure x "${needed}" 2>/dev/null || echo none ); }
+assert_eq "no window can be shown: by letter, a capital one as well" "retry shell log" "$(_letters 1 r) $(_letters 1 S) $(_letters 1 l)"
+assert_eq "…Enter alone or a slip: asked again" "abort 3" "$(_letters 1 '' x a) $(cat "${T}/n")"
+assert_eq "…continue only where it is offered" "continue none" "$(_letters 0 c) $(_letters 1 c)"
 for _s in '"Running bsdinstall' '"Importing ZFS pool' '"Mounting boot environment' '"Mounting UFS root' '"Going back to the state'; do
     assert_eq "without continue: ${_s#\"}" "0" "$(cat "${LIB_DIR}/"*.sh | grep -cE "(^|[^a-z])try ${_s}" || true)"
 done
@@ -77,6 +83,12 @@ assert_eq "it is" "writes" "$(ON=/dev/da0p3 SH=1 _mounted)"
 assert_eq "nothing is mounted: the hashes do not go to the medium" "stops" "$(SH=1 _mounted)"
 assert_eq "something is, and it is no FreeBSD" "stops" "$(ON=/dev/da0p3 _mounted)"
 
+# In the shell of the menu somebody has done it by hand: "retry" has to be content with that
+_by_hand() { ( zpool() { case "$*" in *guid*) echo "${GUID:-}" ;; *altroot*) echo "${ALT:-}" ;; *) echo "zpool $1" ;; esac; }; _import_pool zroot 77 | paste -sd' ' - ); }
+assert_eq "the pool: not there; there; there, but over the running system; another one" "zpool import||zpool export zpool import|zpool import" "$(_by_hand)|$(GUID=77 ALT="${MOUNTPOINT}" _by_hand)|$(GUID=77 ALT=- _by_hand)|$(GUID=5 _by_hand)"
+_root_there() { ( _source_of() { echo "${ON:-}"; }; _mount_unless_there /dev/da0p3 echo mounts ); }
+assert_eq "the root: not there; there; by its label; something else" "mounts|||mounts" "$(_root_there)|$(ON=/dev/da0p3 _root_there)|$(glabel() { echo "ufs/rootX N/A da0p3"; }; ON=/dev/ufs/rootX _root_there)|$(ON=/dev/da5s1 _root_there)"
+
 echo "=== Another installer ==="
 # _start <mode> — screen_progress next to a process that is an installer
 printf '#!/bin/sh\nexec sleep 30\n' > "${T}/install.sh"
@@ -86,6 +98,8 @@ _next_to() {
 }
 assert_eq "is running: this one stops, and leaves its mark alone" "still the first" "$(_next_to | paste -sd' ' -)"
 assert_eq "the number belongs to something else by now: goes on" "runs preflight ours" "$(PS='sshd: jan' _next_to | paste -sd' ' -)"
+assert_eq "…or to somebody who reads the script" "runs preflight ours" "$(PS='vim /tmp/installer/install.sh' _next_to | paste -sd' ' -)"
+assert_eq "started with the whole path" "still the first" "$(PS='/usr/local/bin/bash /tmp/installer/install.sh' _next_to | paste -sd' ' -)"
 _other() { ( _other_installer() { echo "install.sh (4711) "; }; find_interrupted() { echo looks; }; resume_interrupted 2>&1 ) | grep -o 'still running: install.sh (4711)\|looks'; }
 assert_eq "--resume says so before it looks at the disks: until the first mount nothing there tells" "still running: install.sh (4711)" "$(_other)"
 
@@ -99,6 +113,10 @@ assert_eq "next to one that is running: a log of its own" "log.N the first one w
 echo "important" > "${T}/victim"; rm -f "${T}/l/"*; ln -s "${T}/victim" "${T}/l/log"
 _log_of >/dev/null
 assert_eq "a link that somebody has put there: the file behind it is as it was" "important" "$(cat "${T}/victim")"
+assert_eq "a device is written to, and not deleted" "pipe" "$( ( mkfifo "${T}/l/dev"; LOG_FILE="${T}/l/dev"; _other_installer() { :; }; init_logging & sleep 0.3; [[ -p "${T}/l/dev" ]] && echo pipe; kill $! 2>/dev/null ) 2>/dev/null)"
+_full() { ( ulimit -f 0; trap '' XFSZ; CONFIG_FILE="${T}/l/conf"; HOSTNAME=box; config_save "${T}/l/conf" ) >/dev/null 2>&1 && echo saved || echo "not saved"; }
+echo "old ones" > "${T}/l/conf"
+assert_eq "no room for the settings: the old ones stay, half of the new ones and the hashes in them do not" "not saved old ones 1" "$(_full) $(cat "${T}/l/conf") $(find "${T}/l" -name 'conf*' | wc -l | tr -d ' ')"
 assert_eq "a full disk does not end the installer" "goes on" "$( ( set -Eeuo pipefail; LOG_FILE=/dev/full; einfo x; echo "goes on" ) 2>/dev/null)"
 
 echo "=== The settings of the base system that is there ==="
@@ -115,12 +133,19 @@ assert_eq "…every one of them, but no hash" "4 0" "$(grep -cE 'FS_PROFILE: zfs
 assert_eq "one that was not set then: encryption asked for now is not taken for done" "not set 1" "$(_again 'GELI_ROOT=1; ALSO=GELI_ROOT' | tail -1 | grep -o 'not set') $(grep -c 'GELI_ROOT: not set' "${T}/said")"
 assert_eq "…not wanted: stops" "stops" "$(YES=1 _again 'USERNAME=ewa' | tail -1)"
 assert_eq "what comes after the base system can still be changed" "zfs box jan \$6\$a\$first kde" "$(_again 'DESKTOP_TYPE=kde' | tail -1)"
-assert_eq "unattended: goes on without a question, with the first ones" "zfs box jan \$6\$a\$first none" "$(NON_INTERACTIVE=1 _again 'USERNAME=ewa')"
+assert_eq "unattended, the same: goes on without a question" "zfs box jan \$6\$a\$first none" "$(NON_INTERACTIVE=1 _again :)"
+assert_eq "unattended, others: nobody has read it, stops" "stops" "$(NON_INTERACTIVE=1 _again 'USERNAME=ewa')"
+assert_eq "…encryption that is not there, above all" "stops" "$(NON_INTERACTIVE=1 _again 'GELI_ROOT=1')"
+assert_eq "…and --erase says that the disk may go: starts over, with those of now" "zfs box ewa \$6\$a\$first none gone" "$(NON_INTERACTIVE=1 _again 'USERNAME=ewa; may_be_erased() { :; }; _ERASE_CONFIRMED=da0') $([[ -e "${CHECKPOINT_DIR}/bsdinstall" ]] && echo there || echo gone)"
+assert_eq "…the same settings with --erase: what is done is done" "zfs box jan \$6\$a\$first none there" "$(NON_INTERACTIVE=1 _again '_ERASE_CONFIRMED=da0') $([[ -e "${CHECKPOINT_DIR}/bsdinstall" ]] && echo there || echo gone)"
+assert_eq "another disk was chosen since: stops" "stops" "$(_again 'TARGET_DISK=da1' | tail -1)"
+assert_eq "what was not set stays like that" "unset" "$(_again 'unset ARC_MAX_BYTES; HOSTNAME=new; ALSO=ARC_MAX_BYTES' | tail -1 | sed 's/^not set$/unset/')"
 assert_eq "for root only, there are hashes in it" "-rw-------" "$(_again : >/dev/null; command ls -l "${CHECKPOINT_DIR}/base-settings" | cut -c1-10)"
 
 echo "=== Settings that cannot work are known before the disk is erased ==="
-_vdev() { ( DRY_RUN=1 ZFS_VDEV_TYPE="$1"; validate_config 2>/dev/null | grep -c ZFS_VDEV_TYPE ); }
+_vdev() { ( DRY_RUN=1 FS_PROFILE="${FS:-zfs}" _KEEP_DISK="${KEEP:-0}" ZFS_VDEV_TYPE="$1"; validate_config 2>/dev/null | grep -c ZFS_VDEV_TYPE ); }
 assert_eq "one disk is a stripe; mirror; raidz1" "0 0 1 1" "$(_vdev '') $(_vdev stripe) $(_vdev mirror) $(_vdev raidz1)"
+assert_eq "UFS does not read it, --resume makes no pool" "0 0" "$(FS=ufs _vdev mirror) $(KEEP=1 _vdev mirror)"
 
 echo "=== On the way out ==="
 _twice() { ( FS_PROFILE=ufs _TARGET_MOUNTED=1; echo "/dev/da0p3" > "${T}/at"; _source_of() { if [[ "$1" == "${MOUNTPOINT}" ]]; then cat "${T}/at"; fi; }; umount() { if [[ "$2" == "${MOUNTPOINT}" ]]; then echo "umount $(cat "${T}/at")"; : > "${T}/at"; fi; }

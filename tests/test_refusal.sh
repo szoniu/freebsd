@@ -252,9 +252,12 @@ echo "=== Too small for it ==="
 _reset; _medium; _disk nda0
 export SIZE=$(( 12000 * 1048576 ))
 assert_eq "with a swap of 4096 MiB: known before it is erased" "refused 0" "$(_install nda0 'SWAP_TYPE=partition SWAP_SIZE_MIB=4096') $(_changed)"
-assert_eq "…and said how much is missing" "yes" "$(_says '12000 MiB, and 12548 are needed')"
+assert_eq "…and said how much is missing" "yes" "$(_says '12000 MiB, and 12288 are needed')"
 assert_eq "without a swap it fits" "erased" "$(_install nda0 'SWAP_TYPE=none SWAP_SIZE_MIB=4096')"
-unset SIZE
+assert_eq "8 GiB are enough, as the first screen says" "erased" "$(SIZE=$(( 8192 * 1048576 )) _install nda0 'SWAP_TYPE=none')"
+SWAP='TARGET_DISK=nda0; ZFS_VDEV_TYPE=stripe; dialog_radiolist() { echo partition; }; dialog_inputbox() { if [[ -e "${T}/again" ]]; then echo 2048; else touch "${T}/again"; echo 4096; fi; }'
+rm -f "${T}/again"; : > "${T}/asked"
+_SMALL_SWAP="${SWAP}"
 
 echo "=== The wizard ==="
 # _screen <function> <commands before> <commands after> — with everybody typing what ANSWER says
@@ -262,7 +265,7 @@ _screen() {
     # shellcheck disable=SC1090,SC2034
     ( export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIPT_DIR}/data" COUNTDOWN_DEFAULT=0
       for _m in constants logging utils dialog config resume hardware bsdinstall; do source "${LIB_DIR}/${_m}.sh"; done
-      for _m in disk_select filesystem_select summary progress; do source "${TUI_DIR}/${_m}.sh"; done
+      for _m in disk_select filesystem_select swap_config summary progress; do source "${TUI_DIR}/${_m}.sh"; done
       validate_config() { :; }; sleep() { :; }; dialog_gauge() { cat > /dev/null; }; dialog_yesno() { return 0; }
       dialog_msgbox() { echo "$1|$2" >> "${T}/asked"; }; dialog_inputbox() { echo "${ANSWER:-}"; }
       dialog_menu() { echo "/dev/${CHOICE}"; }; AVAILABLE_DISKS=("${CHOICE}|1T|x|nvme")
@@ -276,6 +279,11 @@ assert_eq "an unknown zfsboot: the disk is taken, UFS may be next" "0 nda1" "$(C
 FS='TARGET_DISK=nda1; dialog_radiolist() { if [[ -e "${T}/again" ]]; then echo ufs; else touch "${T}/again"; echo zfs; fi; }'
 assert_eq "…ZFS is refused where it is chosen, and the question comes again" "0 ufs" "$(rm -f "${T}/again"; CHOICE=nda1 _screen screen_filesystem_select "${FS}" 'echo "${FS_PROFILE:-}"')"
 assert_eq "…with the reason in a window" "yes" "$(grep -q 'nda0.*efiboot0.*Choose UFS' "${T}/asked" && echo yes || echo no)"
+_reset; _medium; _disk nda0; rm -f "${T}/again"; : > "${T}/asked"
+assert_eq "a preset with a large swap: the disk is taken, the swap comes later" "0 nda0" "$(CHOICE=nda0 _screen screen_disk_select 'SWAP_TYPE=partition SWAP_SIZE_MIB=4096' 'echo "${TARGET_DISK:-}"')"
+assert_eq "…there it is too large, and is asked for again" "0 2048" "$(CHOICE=nda0 _screen screen_swap_config "${_SMALL_SWAP}" 'echo "${SWAP_SIZE_MIB:-}"')"
+assert_eq "…and said why" "yes" "$(grep -q '12000 MiB, and 12288' "${T}/asked" && echo yes || echo no)"
+unset SIZE
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "next to Windows it is taken" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
 _reset; _medium; _freebsd nda0; _disk nda1
