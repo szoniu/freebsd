@@ -45,7 +45,7 @@ progress_state() {
     local dir="$1${RESUME_DIR_ON_TARGET}"
     if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
     # Made by us they are no links; on somebody else's disk one can lead anywhere
-    if [[ -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" ]]; then return 0; fi
+    if [[ -L "$1/var" || -L "$1/var/db" || -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" ]]; then return 0; fi
     if [[ -f "${dir}/checkpoints/finalize" ]]; then echo "finished"; else echo "unfinished"; fi
 }
 
@@ -111,11 +111,13 @@ closed_containers() {
 
 # _keep_copy <root of a system> — Its settings and checkpoints, in a private directory
 _keep_copy() {
-    local from="$1${RESUME_DIR_ON_TARGET}"
+    local from="$1${RESUME_DIR_ON_TARGET}" cp
     _RESUME_COPY=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 1
     mkdir -p "${_RESUME_COPY}/checkpoints"
     ( umask 077; cp "${from}/${_PROGRESS_CONFIG}" "${_RESUME_COPY}/${_PROGRESS_CONFIG}" ) || return 1
-    cp "${from}/checkpoints/"* "${_RESUME_COPY}/checkpoints/" || return 1
+    for cp in "${CHECKPOINTS[@]}"; do      # their names say it all
+        if [[ -f "${from}/checkpoints/${cp}" && ! -L "${from}/checkpoints/${cp}" ]]; then : > "${_RESUME_COPY}/checkpoints/${cp}"; fi
+    done
 }
 
 # remove_resume_copy — It has the hashes in it
@@ -219,6 +221,9 @@ resume_interrupted() {
     # Checked again and mounted again, whatever was done before the restart
     rm -f "${CHECKPOINT_DIR}/preflight" "${CHECKPOINT_DIR}/mount_target"
     config_load "${CONFIG_FILE}" || die "The settings of the interrupted installation are damaged. Nothing was changed."
+    if [[ "${kind}" != "mounted" && "${FS_PROFILE:-${kind}}" != "${kind}" ]]; then
+        die "The settings found on ${disk} are for ${FS_PROFILE}, and the system is on ${kind}: they do not fit together. Nothing was changed."
+    fi
     # Names of disks are given anew at every start
     if [[ "${disk}" != "-" && -n "${disk}" && "${TARGET_DISK#/dev/}" != "${disk}" ]]; then
         ewarn "The disk that was ${TARGET_DISK} is ${disk} now"

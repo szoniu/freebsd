@@ -122,6 +122,13 @@ _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; touch "${D}/111.broken"; _po
 assert_eq "a pool that cannot be imported does not hide the next one" "keep=1 disk=da0 host=box-222 done=bsdinstall,gpu pool=222" "$(_resume)"
 
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-installer/freebsd-installer.conf" "${D}/elsewhere"; ln -s "${D}/elsewhere" "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mkdir "${D}/real"; mv "${D}/111/var" "${D}/real/var"; ln -s "${D}/real/var" "${D}/111/var"
+assert_eq "a link on the way there is not followed either" "No interrupted installation" "$(_resume | cut -c1-27)"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo secret > "${D}/secret"; ln -s "${D}/secret" "${D}/111/var/db/freebsd-installer/checkpoints/desktop"; echo x > "${D}/111/var/db/freebsd-installer/checkpoints/strange"
+assert_eq "of the checkpoints only the known names count, and no links" "done=bsdinstall,gpu" "$(_resume | grep -o 'done=[^ ]*')"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+assert_eq "settings for another filesystem than it was found on" "yes" "$([[ "$(_resume)" == *"do not fit"* ]] && echo yes || echo no)"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-installer/freebsd-installer.conf" "${D}/elsewhere"; ln -s "${D}/elsewhere" "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
 assert_eq "a link in the place of the settings is not followed" "No interrupted installation" "$(_resume | cut -c1-27)"
 
 echo "=== Two of them ==="
@@ -147,14 +154,19 @@ _mount() {
         _resolve_part_by_type() { if [[ "$1" == freebsd-ufs ]]; then echo da0p2; fi; }
         mount() { if [[ $# -gt 0 && "$1" != -p ]]; then echo "mount $*" >> "${T}/calls"; elif [[ "${there}" != - ]]; then
             if [[ $# -eq 0 ]]; then echo "${there} on ${MOUNTPOINT} (${FS_PROFILE}, local)"; else echo "${there} ${MOUNTPOINT} fs rw 0 0"; fi; fi; }
+        # As in install.sh: what this process has mounted is taken down on the way out
+        trap 'echo "ours=${_TARGET_MOUNTED}" > "${T}/ours"' EXIT
         bsdinstall_mount_target > "${T}/out" 2>&1; grep -E '^(zpool import|zfs mount zroot|mount /dev/da0p2|fsck)' "${T}/calls" | cut -d' ' -f1-2 | paste -sd, -
-    ) || grep -oE 'Another pool|is mounted at' "${T}/out" | head -1
+    ) || { grep -oE 'Another pool|is mounted at' "${T}/out" | head -1; }
 }
 assert_eq "nothing: imported and mounted" "zpool import,zfs mount" "$(_mount zfs - -)"
 assert_eq "the same pool is imported already" "zfs mount" "$(_mount zfs 222 -)"
 assert_eq "another pool with this name is imported: stops" "Another pool" "$(_mount zfs 999 -)"
+assert_eq "…and does not count as ours, or it would be exported on the way out" "ours=0" "$(cat "${T}/ours")"
 assert_eq "somebody else's filesystem at the mount point: stops" "is mounted at" "$(_mount zfs 222 tank/data)"
+assert_eq "…and it is not unmounted on the way out" "ours=0" "$(cat "${T}/ours")"
 assert_eq "the target itself: goes on" "" "$(_mount zfs 222 zroot/ROOT/default)"
+assert_eq "…and that one is ours" "ours=1" "$(cat "${T}/ours")"
 assert_eq "UFS: checked, then mounted" "fsck_ufs -y,mount /dev/da0p2" "$(_mount ufs - -)"
 assert_eq "UFS: mounted already" "" "$(_mount ufs - /dev/da0p2)"
 assert_eq "UFS: something else is there: stops, before any fsck" "is mounted at" "$(_mount ufs - /dev/da9p1)"

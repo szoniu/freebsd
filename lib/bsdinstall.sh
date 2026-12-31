@@ -358,7 +358,6 @@ bsdinstall_mount_target() {
         einfo "[DRY-RUN] would mount target at ${MOUNTPOINT}"
         return 0
     fi
-    _TARGET_MOUNTED=1
     mkdir -p "${MOUNTPOINT}"
     if [[ "${FS_PROFILE}" == "zfs" ]]; then
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
@@ -367,7 +366,9 @@ bsdinstall_mount_target() {
             if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null)" != "${RESUME_POOL_ID}" ]]; then
                 die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
+            _TARGET_MOUNTED=1
         else
+            _TARGET_MOUNTED=1     # only now: on the way out whatever is ours gets exported
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
@@ -399,6 +400,7 @@ bsdinstall_mount_target() {
         local root_part esp_part
         root_part="$(_resolve_part_by_type freebsd-ufs)"
         _target_is_free_or "/dev/${root_part:-none}"
+        _TARGET_MOUNTED=1
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
             # After a power cut it is not clean, and would not be mounted for writing
             if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -y "/dev/${root_part}"; fi
