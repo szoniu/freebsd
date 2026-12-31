@@ -221,8 +221,12 @@ resume_interrupted() {
     # Checked again and mounted again, whatever was done before the restart
     rm -f "${CHECKPOINT_DIR}/preflight" "${CHECKPOINT_DIR}/mount_target"
     config_load "${CONFIG_FILE}" || die "The settings of the interrupted installation are damaged. Nothing was changed."
-    if [[ "${kind}" != "mounted" && "${FS_PROFILE:-${kind}}" != "${kind}" ]]; then
-        die "The settings found on ${disk} are for ${FS_PROFILE}, and the system is on ${kind}: they do not fit together. Nothing was changed."
+    if [[ "${kind}" != "mounted" ]]; then
+        : "${FS_PROFILE:=${kind}}"      # not named: finalize_config would take ZFS for granted
+        export FS_PROFILE
+        if [[ "${FS_PROFILE}" != "${kind}" ]]; then
+            die "The settings found on ${disk} are for ${FS_PROFILE}, and the system is on ${kind}: they do not fit together. Nothing was changed."
+        fi
     fi
     # Names of disks are given anew at every start
     if [[ "${disk}" != "-" && -n "${disk}" && "${TARGET_DISK#/dev/}" != "${disk}" ]]; then

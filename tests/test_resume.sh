@@ -127,6 +127,10 @@ assert_eq "a link on the way there is not followed either" "No interrupted insta
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo secret > "${D}/secret"; ln -s "${D}/secret" "${D}/111/var/db/freebsd-installer/checkpoints/desktop"; echo x > "${D}/111/var/db/freebsd-installer/checkpoints/strange"
 assert_eq "of the checkpoints only the known names count, and no links" "done=bsdinstall,gpu" "$(_resume | grep -o 'done=[^ ]*')"
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+assert_eq "settings that do not name the filesystem: the one it was found on" "ufs zfs" "$(
+    _fs() { ( unset FS_PROFILE; resume_interrupted >/dev/null 2>&1; echo "${FS_PROFILE:-unset}" ); }
+    _reset; _ufs da0p2 da0 "${STARTED}"; a=$(_fs); _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "${a} $(_fs)")"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
 assert_eq "settings for another filesystem than it was found on" "yes" "$([[ "$(_resume)" == *"do not fit"* ]] && echo yes || echo no)"
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-installer/freebsd-installer.conf" "${D}/elsewhere"; ln -s "${D}/elsewhere" "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
 assert_eq "a link in the place of the settings is not followed" "No interrupted installation" "$(_resume | cut -c1-27)"
