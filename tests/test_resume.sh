@@ -195,23 +195,22 @@ _mount() {
     ) || { grep -oE 'Another pool|is mounted at' "${T}/out" | head -1; }
 }
 assert_eq "nothing: imported and mounted" "zpool import,zfs mount" "$(_mount zfs - -)"
-# _fresh <pools> — without --resume nobody has looked yet which pool it is
+# _fresh <labels: number, name, partition> [number of an imported zroot] — a new installation on da0
 _fresh() {
-    ( _reset; echo "$1" | grep . > "${D}/pools" || true
-      FS_PROFILE=zfs ZFS_POOL_NAME=zroot TARGET_DISK="${NVME:+nda0}"; TARGET_DISK="${TARGET_DISK:-da0}" _KEEP_DISK=0 RESUME_POOL_ID=""; IMPORTED="${2:-}"
-      zpool() { case "$*" in "import") while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n\t  %s  ONLINE\n' "${name}" "${id}" "${name}" "${dev}"; done < "${D}/pools" ;;
-          import*) echo "imports ${*: -1}" >> "${T}/calls" ;; "list -v"*) printf 'zroot\t12G\n\t/dev/%s\t12G\n' "${IMPORTED}" ;; list*) [[ -n "${IMPORTED}" ]] ;; *) echo "-" ;; esac; }
-      zfs() { :; }; _resolve_part_by_type() { :; }; mount() { :; }; bsdinstall_mount_target >> "${T}/calls" 2>&1 ) || true
-    grep -oE 'imports .*|There is no pool zroot on da0|Another pool' "${T}/calls" | head -1
+    ( _reset; echo "$1" | grep . > "${D}/labels" || true; imported="${2:-}"
+      FS_PROFILE=zfs ZFS_POOL_NAME=zroot TARGET_DISK=da0 _KEEP_DISK=0 RESUME_POOL_ID=""
+      gpart() { awk -v d="$3" '{ p = $3; sub(/\.eli$/, "", p); if (index(p, d "p") == 1) print "40 100 " p " freebsd-zfs (13G)" }' "${D}/labels" | sort -u; }
+      zdb() { local l; l=$(awk -v p="${2#/dev/}" '$3 == p' "${D}/labels"); if [[ -z "${l}" ]]; then echo "failed to unpack label 0"; return 2; fi
+              printf "    version: 5000\n    name: '%s'\n    state: 1\n    pool_guid: %s\n    vdev_children: 1\n" "$(cut -d' ' -f2 <<< "${l}")" "$(cut -d' ' -f1 <<< "${l}")"; }
+      zpool() { case "$1" in import) echo "imports ${*: -1}" >> "${T}/calls" ;; list) [[ -n "${imported}" ]] ;; get) if [[ "$*" == *guid* ]]; then echo "${imported}"; else echo "-"; fi ;; esac; }
+      zfs() { :; }; mount() { :; }; set -Eeuo pipefail; shopt -s inherit_errexit; bsdinstall_mount_target >> "${T}/calls" 2>&1; echo "goes on" >> "${T}/calls" ) || true
+    grep -oE 'imports .*|There is no pool zroot on da0|Another pool|goes on' "${T}/calls" | head -1
 }
 assert_eq "a new installation takes the pool on its own disk, not the first of that name" "imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3')"
+assert_eq "…when it is encrypted, too" "imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3.eli')"
 assert_eq "…and when there is none on it, no other" "There is no pool zroot on da0" "$(_fresh '111 zroot ada1p3')"
-assert_eq "…encrypted, on a label, in a mirror" "imports 222 imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3.eli') $(_fresh $'111 zroot ada1p3\n222 zroot diskid/DISK-S4p3')"
-assert_eq "one that is imported already, from another disk" "Another pool" "$(_fresh '' ada1p3)"
-# An installation that works must not end because of a name nobody can resolve
-assert_eq "…on a label that leads nowhere, when it is the only one" "imports 111" "$(_fresh '111 zroot gptid/0c5f')"
-assert_eq "…and when it is not" "There is no pool zroot on da0" "$(_fresh $'111 zroot gptid/0c5f\n222 zroot ada1p3')"
-assert_eq "…one disk, two drivers" "imports 111" "$(NVME=1 _fresh '111 zroot nvd0p3')"
+assert_eq "…nor one of another name" "There is no pool zroot on da0" "$(_fresh $'111 zroot ada1p3\n222 tank da0p3')"
+assert_eq "one that is imported already: ours, and from another disk" "goes on Another pool" "$(_fresh '222 zroot da0p3' 222) $(_fresh $'111 zroot ada1p3\n222 zroot da0p3' 111)"
 assert_eq "the same pool is imported already" "zfs mount" "$(_mount zfs 222 -)"
 assert_eq "another pool with this name is imported: stops" "Another pool" "$(_mount zfs 999 -)"
 assert_eq "…and does not count as ours, or it would be exported on the way out" "ours=0" "$(cat "${T}/ours")"
@@ -379,7 +378,7 @@ assert_eq "started: what was set up in it is kept, for root only" "started a=1 a
 _no_aside() {
     ( FS_PROFILE=ufs; mount() { :; }; echo seed > "${T}/mnt/entropy"; echo 'a=1' > "${T}/mnt/etc/rc.conf"; save_state; mkdir -p "${T}/mnt/root"; rm -f "${T}/mnt/root/"*
       echo 'a=2' > "${T}/mnt/etc/rc.conf"; echo other > "${T}/mnt/entropy"; _KEEP_DISK=1
-      case "$1" in full) _pack_settings() { return 1; }; try() { shift; "$@" || true; } ;; damaged) for f in "${_kept}"/state-*.tar; do echo x >> "${f}"; done ;; esac
+      case "$1" in full) tar() { if [[ "$*" == *before-resume* ]]; then echo "half of it" > "${T}/mnt/root/$(grep -oE 'before-resume-[^ ]*' <<< "$*" | head -1)"; return 1; fi; command tar "$@"; }; try() { shift; "$@" || true; } ;; damaged) for f in "${_kept}"/state-*.tar; do echo x >> "${f}"; done ;; esac
       restore_state ) >/dev/null 2>&1 || echo -n "stops "
     echo "$(cat "${T}/mnt/etc/rc.conf") $(compgen -G "${T}/mnt/root/before-resume-*" | wc -l | tr -d ' ')"
 }

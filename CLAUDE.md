@@ -245,7 +245,8 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   may say so (`_WHOLE`): a `--resume` stopped before it went back would call the damage of the run before it whole.
 - **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
   `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
-- **A pool is imported by its number, found on `TARGET_DISK`**, also without `--resume`: another disk can have a `zroot`.
+- **A pool is imported by its number, read from the label on `TARGET_DISK`** (`zdb -l`), also without `--resume`: another
+  disk can have a `zroot`, and that there is only one of them does not say whose it is.
 - **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.
 - **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing
   QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.

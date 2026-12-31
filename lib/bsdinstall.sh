@@ -365,21 +365,17 @@ bsdinstall_mount_target() {
     if [[ "${FS_PROFILE}" == "zfs" ]]; then
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
         _target_is_free_or "${pool}/*"
+        # By its number: another disk can have a "zroot" too
+        local id="${RESUME_POOL_ID}"
+        if [[ -z "${id}" ]]; then
+            id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${pool}") || die "There is no pool ${pool} on ${TARGET_DISK}: the base system is not there. Nothing was changed."
+        fi
         if zpool list "${pool}" >/dev/null 2>&1; then
-            if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${RESUME_POOL_ID}" ]]; then
+            if [[ "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${id}" ]]; then
                 die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
-            fi
-            local on; on=$(_disk_of_pool "${pool}")
-            if [[ -z "${RESUME_POOL_ID}" && -n "${on}" ]] && ! _same_disk "${on}" "${TARGET_DISK#/dev/}"; then
-                die "Another pool called ${pool} is imported, not the one on ${TARGET_DISK}. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
             _TARGET_MOUNTED=1
         else
-            # Another disk can have a "zroot" too
-            local id="${RESUME_POOL_ID}"
-            if [[ -z "${id}" ]]; then
-                id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${pool}") || die "There is no pool ${pool} on ${TARGET_DISK}: the base system is not there. Nothing was changed."
-            fi
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.

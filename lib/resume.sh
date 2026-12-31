@@ -142,8 +142,11 @@ restore_state() {
     if _was_started "${MOUNTPOINT}"; then
         local aside; aside="/root/before-resume-$(date '+%Y%m%d-%H%M%S').tar"
         mkdir -p "${MOUNTPOINT}/root"
-        try "Keeping the settings of the started system in ${aside}" _pack_settings "${MOUNTPOINT}${aside}"
+        # Half an archive on a full disk is not empty: only a whole one gets the name
+        try "Keeping the settings of the started system in ${aside}" _pack_settings "${MOUNTPOINT}${aside}.part" &&
+            tar -tf "${MOUNTPOINT}${aside}.part" >/dev/null 2>&1 && mv -f "${MOUNTPOINT}${aside}.part" "${MOUNTPOINT}${aside}" || true
         if [[ ! -s "${MOUNTPOINT}${aside}" ]]; then
+            rm -f "${MOUNTPOINT}${aside}.part"
             die "The settings of the started system could not be kept, so they are left as they are. Make room on it and run --resume again."
         fi
         ewarn "This system has been started since the installation stopped. Its settings go back to where it stopped, those of today are in ${aside} there."
@@ -347,26 +350,18 @@ _other_installer() {
 # _used_by <mount point> — "pkg (4711)": programs that have something open there
 _used_by() { fstat -f "$1" 2>/dev/null | awk 'NR > 1 && !seen[$3]++ { print $2 " (" $3 ")" }' | paste -sd, - || true; }
 
-# _same_disk <disk> <disk> — An NVMe disk is nvd0 to one driver and nda0 to the other
-_same_disk() { [[ "${1/#nvd/nda}" == "${2/#nvd/nda}" ]]; }
-
 # _id_of_pool_on <disk> <name> — The number of the pool of this name on this disk
 #
-# The only one there is counts as well when nobody can tell what disk its label leads to:
-# an installation that works must not end because of that.
+# From the label on the disk itself: it is there whether the pool is imported or not, and no
+# name that a device goes by has to be recognised for it. Nothing found is nothing there.
 _id_of_pool_on() {
-    local id leaf disk known=0 pools
-    pools=$(zpool import 2>/dev/null | awk -v want="$2" '$1 == "pool:" { n = $2; inside = 0 } $1 == "id:" { id = $2 }
-        $1 == "config:" { inside = 1; next } inside && NF > 1 && n == want && $1 != n { print id, $1 }') || pools=""
-    if [[ -z "${pools}" ]]; then return 1; fi
-    while read -r id leaf; do
-        disk=$(_disk_of "${leaf}")
-        if [[ -n "${disk}" ]]; then known=1; fi
-        if _same_disk "${disk}" "$1"; then echo "${id}"; return 0; fi
-    done <<< "${pools}"
-    if [[ ${known} -eq 0 && "$(cut -d' ' -f1 <<< "${pools}" | sort -u | wc -l | tr -d ' ')" == "1" ]]; then
-        echo "${pools%% *}"; return 0
-    fi
+    local part dev id
+    for part in $(gpart show -p "$1" 2>/dev/null | awk '$4 == "freebsd-zfs" { print $3 }' || true); do
+        for dev in "${part}" "${part}.eli"; do
+            id=$(zdb -l "/dev/${dev}" 2>/dev/null | awk -v want="'$2'" '$1 == "name:" { ours = ($2 == want) } $1 == "pool_guid:" && ours && !n++ { print $2 }') || true
+            if [[ "${id}" =~ ^[0-9]+$ ]]; then echo "${id}"; return 0; fi
+        done
+    done
     return 1
 }
 
