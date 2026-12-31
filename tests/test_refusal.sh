@@ -2,12 +2,13 @@
 # tests/test_refusal.sh — When the installer has to stop before it touches a disk
 #
 # Found on 31.12.2026 with the real bsdinstall of FreeBSD 15.1 in a virtual machine:
-#   - next to a disk with FreeBSD, zfsboot formats the boot partition of THAT disk: it goes
-#     by the label efiboot0, and every disk made by it has one
+#   - next to a disk with FreeBSD, zfsboot formatted the boot partition of THAT disk: it goes
+#     by the label efiboot0, and every disk made by it has one. Put right for the zfsboot
+#     that is known (tests/test_own_names.sh)
 #   - PARTITION_SCHEME=dual-boot passed the check, and the whole disk was erased
 #   - --install erased whatever disk has the name from the file, without a question
 #   - the medium the installer runs from was on the list of disks to install to
-# Until each of these is put right, the installer refuses.
+# Where that is not put right, the installer refuses.
 #
 # The disks are files, and the commands answer as the real ones did there.
 set -euo pipefail
@@ -130,31 +131,38 @@ _says() { if grep -qE -- "$1" "${T}/out"; then echo yes; else echo no; fi; }
 _changed() { grep -cE '^(gpart (destroy|create|add|modify)|zpool (export|labelclear|destroy)|geli (clear|detach)|bsdinstall|swapoff|umount)' "${CALLS}" || true; }
 
 echo "=== (a) FreeBSD on another disk ==="
+# The lines own_zfsboot goes by (tests/test_own_names.sh), or a zfsboot without them
+export ZFSBOOT_PROG="${T}/zfsboot"
+_zfsboot() { if [[ "$1" == known ]]; then printf '%s\n' '	"$align_small" efiboot$index efi 260M \' '	efibootpart="/dev/gpt/efiboot$index"' '	"$efibootpart" \' '	zpool list -Ho name | while read z_name; do' '	geli status | tail -n +2 | while read g_name g_status; do'; else echo "# other"; fi > "${ZFSBOOT_PROG}"; }
+_zfsboot known
 _reset; _medium; _freebsd nda0; _disk nda1
-assert_eq "FreeBSD on nda0, a new disk nda1: refused" "refused" "$(ANSWER=YES _install nda1)"
+assert_eq "next to it a new disk gets names of its own: goes on" "erased" "$(_install nda1)"
+_zfsboot other
+assert_eq "a zfsboot that is written in another way: refused" "refused" "$(ANSWER=YES _install nda1)"
 assert_eq "…it names the other disk" "yes" "$(_says 'nda0')"
 assert_eq "…and says that nothing was changed" "yes" "$(_says 'Nothing was changed')"
 assert_eq "…which is true" "0" "$(_changed)"
 assert_eq "…nobody is asked to type YES first" "0" "$(grep -c YES "${T}/asked" || true)"
+assert_eq "…UFS does not need it" "erased" "$(_install nda1 'FS_PROFILE=ufs')"
 _reset; _medium; _freebsd nda1; _disk nda0
 assert_eq "the other way round: refused as well" "refused" "$(ANSWER=YES _install nda0)"
 _reset; _medium; _disk nda0 nda0p1 efi efiboot0 nda0p2 linux-data -; _disk nda1
 assert_eq "no FreeBSD, but a boot partition of that label" "refused" "$(ANSWER=YES _install nda1)"
-_reset; _medium; _disk nda0 nda0p1 freebsd-ufs -; _disk nda1
-assert_eq "FreeBSD on UFS" "refused" "$(ANSWER=YES _install nda1)"
 _reset; _disk da0 da0p1 efi efiboot0 da0p2 freebsd-ufs rootfs; echo /dev/da0p2 > "${ROOT_IS}"; _disk nda1
 assert_eq "the installer runs from an installed FreeBSD with that label" "refused" "$(ANSWER=YES _install nda1)"
+_reset; _medium; _disk nda0 nda0p1 freebsd-ufs -; _disk nda1
+assert_eq "a FreeBSD without that label: the unknown one may go by another" "refused" "$(ANSWER=YES _install nda1)"
 _reset; _medium; _disk ada0; _table ada0 MBR ada0s1 ntfs - ada0s2 ebr -; _table ada0s2 EBR ada0s5 freebsd -; _disk nda1
-assert_eq "FreeBSD in an extended partition" "refused" "$(ANSWER=YES _install nda1)"
+assert_eq "…in an extended partition" "refused" "$(ANSWER=YES _install nda1)"
 _reset; _medium; _disk ada0; _table ada0 BSD ada0a freebsd-ufs -; _disk nda1
-assert_eq "FreeBSD on a disk without MBR or GPT" "refused" "$(ANSWER=YES _install nda1)"
+assert_eq "…on a disk without MBR or GPT" "refused" "$(ANSWER=YES _install nda1)"
+_reset; _medium; _disk nda1
+assert_eq "the medium itself does not count" "erased" "$(ANSWER=YES _install nda1)"
 _reset; _medium; _disk nda0; _table diskid/DISK-Snda0 GPT diskid/DISK-Snda0p1 efi efiboot0 diskid/DISK-Snda0p4 freebsd-zfs zfs0; _disk nda1
 assert_eq "the table goes by the serial number of the disk" "refused" "$(ANSWER=YES _install nda1)"
 assert_eq "…it names the disk all the same" "yes" "$(_says 'nda0.*efiboot0')"
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "Windows on the other disk: goes on" "erased" "$(ANSWER=YES _install nda1)"
-_reset; _medium; _disk nda1
-assert_eq "the medium itself does not count as a FreeBSD on another disk" "erased" "$(ANSWER=YES _install nda1)"
 _reset; _medium; _freebsd nda1
 assert_eq "FreeBSD on the chosen disk only: goes on once YES is typed" "erased" "$(ANSWER=YES _install nda1)"
 
@@ -246,19 +254,24 @@ _screen() {
     # shellcheck disable=SC1090,SC2034
     ( export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIPT_DIR}/data" COUNTDOWN_DEFAULT=0
       for _m in constants logging utils dialog config resume hardware bsdinstall; do source "${LIB_DIR}/${_m}.sh"; done
-      for _m in disk_select summary progress; do source "${TUI_DIR}/${_m}.sh"; done
+      for _m in disk_select filesystem_select summary progress; do source "${TUI_DIR}/${_m}.sh"; done
       validate_config() { :; }; sleep() { :; }; dialog_gauge() { cat > /dev/null; }; dialog_yesno() { return 0; }
       dialog_msgbox() { echo "$1|$2" >> "${T}/asked"; }; dialog_inputbox() { echo "${ANSWER:-}"; }
       dialog_menu() { echo "/dev/${CHOICE}"; }; AVAILABLE_DISKS=("${CHOICE}|1T|x|nvme")
       unset TARGET_DISK; eval "$2"; rc=0; "$1" 2>/dev/null || rc=$?; echo "${rc} $(eval "$3")" )
 }
 _reset; _medium; _freebsd nda0; _disk nda1; : > "${T}/asked"
-assert_eq "a disk next to a FreeBSD is refused where it is chosen" "1 " "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
-assert_eq "…with the reason in a window" "yes" "$(grep -q 'nda0.*efiboot0' "${T}/asked" && echo yes || echo no)"
+assert_eq "the medium is refused where it is chosen" "1 " "$(CHOICE=da0 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
+assert_eq "…with the reason in a window" "yes" "$(grep -q 'da0.*runs from' "${T}/asked" && echo yes || echo no)"
+# The file system is chosen after the disk
+assert_eq "an unknown zfsboot: the disk is taken, UFS may be next" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
+FS='TARGET_DISK=nda1; dialog_radiolist() { if [[ -e "${T}/again" ]]; then echo ufs; else touch "${T}/again"; echo zfs; fi; }'
+assert_eq "…ZFS is refused where it is chosen, and the question comes again" "0 ufs" "$(rm -f "${T}/again"; CHOICE=nda1 _screen screen_filesystem_select "${FS}" 'echo "${FS_PROFILE:-}"')"
+assert_eq "…with the reason in a window" "yes" "$(grep -q 'nda0.*efiboot0.*Choose UFS' "${T}/asked" && echo yes || echo no)"
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "next to Windows it is taken" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
 _reset; _medium; _freebsd nda0; _disk nda1
-assert_eq "a dry run says so and goes on: it erases nothing" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select 'DRY_RUN=1' 'echo "${TARGET_DISK:-}"')"
+assert_eq "a dry run says so and goes on: it erases nothing" "0 nda1" "$(rm -f "${T}/again"; CHOICE=nda1 _screen screen_filesystem_select "${FS}; DRY_RUN=1" 'echo "${TARGET_DISK:-}"')"
 _reset; _medium; _windows nda1
 assert_eq "YES in the summary counts for the disk shown there" "0 nda1" "$(CHOICE=nda1 ANSWER=YES _screen screen_summary 'TARGET_DISK=nda1' 'echo "${_ERASE_CONFIRMED}"')"
 assert_eq "…the window before it says which disk that is" "yes" "$(grep -q 'S-nda1.*nda1p3  ms-basic-data' "${T}/asked" && echo yes || echo no)"

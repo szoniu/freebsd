@@ -381,7 +381,7 @@ _boot_disks() {
 # Asked when the disk is chosen, and again right before it is erased: --install never comes
 # past the first. Each reason goes when what is behind it is put right.
 disk_refusal() {
-    local disk="$1" other medium
+    local disk="$1" medium
     if [[ -z "${disk}" || " $(_all_disks) " != *" ${disk} "* ]]; then
         echo "'${disk}' is not the name of a whole disk. There are: $(_all_disks)."
         return 0
@@ -391,17 +391,27 @@ disk_refusal() {
         echo "${disk} is the disk this installer runs from."
         return 0
     fi
+}
+
+# zfs_refusal <disk> — The same for ZFS. Asked when that is chosen, and before the disk is erased
+#
+# The zfsboot of 15.1 gets labels of our own (own_zfsboot in lib/bsdinstall.sh). One that is
+# written in another way would format the partition that goes by its label, and that can be
+# the one of another FreeBSD, whatever the label is there.
+zfs_refusal() {
+    local disk="$1" other medium what
+    if zfsboot_takes_names; then return 0; fi
+    medium=" $(_boot_disks)"
     for other in $(_all_disks); do
         if [[ "${other}" == "${disk}" ]]; then continue; fi
-        # zfsboot gives this label to the boot partition of every disk, and then formats the
-        # one that goes by it: the first one, which is that of the other disk
+        what=""
         if [[ "$(_whole_disk gpt/efiboot0)" == "${other}" ]] || _tables_on "${other}" -l | awk '$4 == "efiboot0" { found = 1 } END { exit !found }'; then
-            echo "The boot partition of another disk, ${other}, is called efiboot0. This version of the installer would format that one instead of the one on ${disk}, and neither disk would start. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
-            return 0
+            what="The boot partition of another disk, ${other}, is called efiboot0"
+        elif [[ "${medium}" != *" ${other} "* ]] && _tables_on "${other}" | awk '$4 ~ /^freebsd/ { found = 1 } END { exit !found }'; then
+            what="There is a FreeBSD on another disk, ${other}"
         fi
-        # The new system finds its swap by the name of the disk, and that can change
-        if [[ "${medium}" != *" ${other} "* ]] && _tables_on "${other}" | awk '$4 ~ /^freebsd/ { found = 1 } END { exit !found }'; then
-            echo "There is a FreeBSD on another disk, ${other}. This version of the installer cannot tell the two apart safely. Disconnect ${other}, or turn it off in the firmware setup, and run the installer again."
+        if [[ -n "${what}" ]]; then
+            echo "${what}, and the zfsboot of this FreeBSD is not the one this installer knows: it could format the boot partition of ${other} instead of the one on ${disk}. Choose UFS, or disconnect ${other} and run the installer again."
             return 0
         fi
     done

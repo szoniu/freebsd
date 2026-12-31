@@ -245,11 +245,12 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   may say so (`_WHOLE`): a `--resume` stopped before it went back would call the damage of the run before it whole.
 - **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
   `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
-- **Encrypted UFS is ours, bsdinstall has no words for it** (`_emit_ufs_encryption`). It reads the first part of the script
-  into its own shell and calls each step by name, so a function `bsdinstall` in there takes over `scriptedpart` and passes
-  everything else on. `geli init -g`: `/boot` is on the encrypted partition, the loader asks for the passphrase and hands
-  the key to the kernel. Until 31.12.2026 the wizard asked for it, the summary promised it and the disk was in the clear;
-  so was `SWAP_ENCRYPTION` with UFS. Swap next to an encrypted root is always encrypted.
+- **Encrypted UFS is ours, bsdinstall has no words for it** (`ufs_encrypted_part` in `_emit_partition_step`). It reads the
+  first part of the script into its own shell and calls each step by name, so a function `bsdinstall` in there takes over
+  the steps that make partitions and passes everything else on. `geli init -g`: `/boot` is on the encrypted partition, the
+  loader asks for the passphrase and hands the key to the kernel. Until 31.12.2026 the wizard asked for it, the summary
+  promised it and the disk was in the clear; so was `SWAP_ENCRYPTION` with UFS. Swap next to an encrypted root is always
+  encrypted, with ZFS as well.
 - **A name of a pool says nothing about whose it is.** `free_pool_name` takes `zroot2` when another disk has a `zroot`
   (bsdinstall stops at a question otherwise), after the disk is erased: the other half of a mirror keeps the name. Before
   that only the pools with a device on it are exported: by name it would take one from another disk by force. The disk, the name and the number of the
@@ -335,9 +336,14 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 ## Known patterns and pitfalls
 
 - **Nothing is erased before `may_be_erased`** (`tui/progress.sh`: `disk_refusal`, then YES or `--erase`). It is asked
-  before the marks of a finished base system are deleted as well: a "no" there must leave them. The reasons were found
-  with the real bsdinstall 15.1: `zfsboot` formats `/dev/gpt/efiboot0`, which is the ESP of the OTHER disk when that one
-  has the label too. A reason goes when what is behind it is put right, not before. No `--force`.
+  before the marks of a finished base system are deleted as well: a "no" there must leave them. No `--force`.
+- **No name of a disk in the fstab, and no label another disk can have** (`_emit_partition_step`). `zfsboot` gives every
+  disk the same labels and then goes by them: next to another FreeBSD it formatted `/dev/gpt/efiboot0`, the ESP of THAT
+  disk. And `nda0p3` as swap is somebody else's partition once one more disk is in. So `own_zfsboot` runs a copy of
+  zfsboot with a number behind every label and without its `zpool export -f` and `geli detach -f` of everything, and
+  `own_names` puts labels in the fstab. A UFS root goes by the label of the file system: encrypted, which name its
+  provider gets is up to the loader. New FreeBSD: look at `zfsboot_takes_names` first; when it says no, `zfs_refusal`
+  keeps ZFS away from machines with another FreeBSD.
 - **Compare a device with `kern.disks` (`_whole_disk`), do not cut the end off its name:** the medium of 15.1 is `da0s2a`.
 - **`bsddialog` is not a TUI backend here.** `check_dependencies` and `init_dialog` both ask `_find_dialog_backend`
   (`lib/dialog.sh`), which counts the bundled gum — on the install media it is the only usable one.
@@ -417,6 +423,8 @@ bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
+bash tests/test_own_names.sh     # labels no other disk has: the ESP that is formatted, the fstab
+||||||| 52b3641
 bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
