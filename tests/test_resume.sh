@@ -56,7 +56,8 @@ zpool() {
             [[ ! -e "${D}/${id}.broken" ]] || return 1
             echo "${as} ${id} ${root}" > "${T}/imported" ;;
         get)    echo "${*: -1}/ROOT/default" ;;
-        list)   local id; id=$(cut -d' ' -f2 "${T}/imported"); printf '%s\t12G\n\t/dev/%s\t12G\n' "${*: -1}" "$(awk -v i="${id}" '$1 == i { print $3 }' "${D}/pools")" ;;
+        list)   if [[ "$*" == "list -H -o name" ]]; then return 0; fi
+                local id; id=$(cut -d' ' -f2 "${T}/imported"); printf '%s\t12G\n\t/dev/%s\t12G\n' "${*: -1}" "$(awk -v i="${id}" '$1 == i { print $3 }' "${D}/pools")" ;;
         export) : > "${T}/imported" ;;
     esac
 }
@@ -69,11 +70,12 @@ mount() {
 umount() { echo "umount $*" >> "${T}/calls"; if [[ "${*: -1}" == "${T}"/tmp/* ]]; then find "${*: -1}" -mindepth 1 -delete; fi; }
 gpart() {
     echo "gpart $*" >> "${T}/calls"
+    if [[ -n "${TWICE:-}" ]]; then echo "  40 100 diskid/DISK-S4p2 freebsd-ufs (11G)"; fi
     local p; while read -r p; do echo "  40 100 ${p} freebsd-ufs (11G)"; done < "${D}/ufs"
     while read -r _ _ p; do echo "  40 100 ${p} freebsd-zfs (13G)"; done < "${D}/pools"
     while read -r p; do echo "  40 100 ${p} freebsd-zfs (13G)"; done < "${D}/geli"
 }
-glabel() { echo "  gpt/zfs0  N/A  nda1p3"; }
+glabel() { printf '%s\n' "  gpt/zfs0  N/A  nda1p3" "  diskid/DISK-S4  N/A  da0"; }      # of a disk only the whole
 geli() { grep -qx "$(basename "${*: -1}")" "${D}/geli"; }
 sync() { :; }
 
@@ -106,7 +108,12 @@ assert_eq "a label that leads to no disk: the one in the settings may be another
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"
 assert_eq "the same when the pool does not say" "It cannot be told which disk" "$(_disk_of_pool() { :; }; _resume | grep -o 'It cannot be told which disk')"
 
+_reset; _pool 111 zroot diskid/DISK-S4p3 vtbd1 "${STARTED}"
+assert_eq "…and on the serial number of the disk" "disk=da0" "$(_resume | grep -o 'disk=[^ ]*')"
+
 echo "=== Found on UFS ==="
+_reset; _ufs da0p2 da0 "${STARTED}"; ln -s da0p2 "${D}/DISK-S4p2"
+assert_eq "one partition under two names is one installation" "keep=1 disk=da0 host=box-da0p2 done=bsdinstall,gpu pool=" "$(TWICE=1 _resume)"
 _reset; _ufs vtbd0p5 -; _ufs da0p2 da0 "${STARTED}"
 assert_eq "the partition itself is remembered, the disk can have two" "da0p2" "$( ( resume_interrupted >/dev/null 2>&1; echo "${RESUME_ROOT_PART}" ) )"
 assert_eq "next to the medium it runs from" "keep=1 disk=da0 host=box-da0p2 done=bsdinstall,gpu pool=" "$(_resume)"
@@ -141,6 +148,9 @@ _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo "FS_PROFILE='ufs'" >> "
 assert_eq "settings for another filesystem than it was found on" "yes" "$([[ "$(_resume)" == *"do not fit"* ]] && echo yes || echo no)"
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; mv "${D}/111/var/db/freebsd-installer/freebsd-installer.conf" "${D}/elsewhere"; ln -s "${D}/elsewhere" "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
 assert_eq "a link in the place of the settings is not followed" "No interrupted installation" "$(_resume | cut -c1-27)"
+
+assert_eq "a pool that is imported, but not mounted here, is named" "yes" "$(_reset; _other_pools() { echo tank; }; [[ "$(_resume)" == *"zpool export tank"* ]] && echo yes || echo no)"
+assert_eq "the pool the medium itself runs from is not" "tank" "$(zpool() { printf '%s\n' zroot tank; }; mount() { echo "zroot/ROOT/default / zfs rw 0 0"; }; _other_pools)"
 
 echo "=== Two of them ==="
 _reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; _pool 222 zroot da0p3 da0 "${STARTED}"
@@ -190,6 +200,7 @@ assert_eq "killed, and the target is still mounted: nothing is imported" "keep=1
 assert_eq "still mounted, and the settings do not name the filesystem: what is mounted" "ufs zfs" "$(
     _fs() { ( _there "$1"; _disk_of_pool() { echo da3; }; unset FS_PROFILE; resume_interrupted >/dev/null 2>&1; echo "${FS_PROFILE:-unset}" ); }; echo "$(_fs /dev/da3p2) $(_fs zroot/ROOT/default)")"
 assert_eq "a checkpoint that is a link does not count" "no" "$(mkdir -p "${T}/l/var/db/freebsd-installer/checkpoints"; echo x > "${T}/l/var/db/freebsd-installer/freebsd-installer.conf"; ln -s /etc/passwd "${T}/l/var/db/freebsd-installer/checkpoints/bsdinstall"; has_progress "${T}/l" && echo yes || echo no)"
+assert_eq "still mounted, the second UFS of the disk: that one" "da3p5" "$( ( _there /dev/da3p5; resume_interrupted >/dev/null 2>&1; echo "${RESUME_ROOT_PART}" ) )"
 assert_eq "the same files, but nothing is mounted there: not a system" "No interrupted installation" "$(_resume | cut -c1-27)"
 _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; printf "TARGET_DISK='da7'\n" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
 assert_eq "stopped before the first mount: nothing says for certain which disk that was" "No interrupted installation" "$(_resume | cut -c1-27)"
@@ -277,6 +288,13 @@ assert_eq "settings and package database; its journal would undo that" 'sshd_ena
 touch "${_kept}/checkpoints/finalize"; echo later > "${T}/mnt/etc/rc.conf"; ( FS_PROFILE=ufs _KEEP_DISK=1; restore_state ) >/dev/null 2>&1
 assert_eq "a system that is finished is not taken back" "later" "$(cat "${T}/mnt/etc/rc.conf")"
 assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"
+
+echo "=== A dry run is not progress ==="
+_dry=$(cd "${T}" && TMPDIR="${T}/tmp" CHECKPOINT_DIR="${T}/real-progress" bash -c 'dir="$1"; shift
+    eval "$(sed "/^main \"\$@\"/d; s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"${dir}\"|" "${dir}/install.sh")"; trap - EXIT INT TERM ERR
+    DRY_RUN=1; own_dry_run_dir; checkpoint_set bsdinstall >/dev/null 2>&1; [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo -n "inside "; remove_dry_run_dir; [[ -e "${CHECKPOINT_DIR}" ]] || echo gone' _ "${SCRIPT_DIR}" 2>/dev/null) || true
+assert_eq "its phases are marked in a directory of its own, deleted at the end" "inside gone no" "${_dry} $([[ -e "${T}/real-progress" ]] && echo yes || echo no)"
+assert_eq "…set up before anything is marked, taken away in the exit trap" "1 1" "$(sed -n '/^main()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c own_dry_run_dir) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_dry_run_dir)"
 
 echo "=== What stays behind ==="
 # bectl keeps a copy of the system as it is at that moment, for good

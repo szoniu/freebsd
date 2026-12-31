@@ -127,18 +127,43 @@ _probe_ufs() {
 _pools_to_look_into() { zpool import 2>/dev/null | awk '$1 == "pool:" { n = $2 } $1 == "id:" { print $2, n }' || true; }
 
 # _parts_of_type <type> — Partitions of that type on all disks
-_parts_of_type() { gpart show -p 2>/dev/null | awk -v t="$1" 'NF >= 4 && $4 == t { print $3 }' || true; }
+# With labels by serial number on, gpart shows the table of a disk twice
+_parts_of_type() {
+    local part
+    gpart show -p 2>/dev/null | awk -v t="$1" 'NF >= 4 && $4 == t { print $3 }' | while read -r part; do _real_part "${part}"; done | awk '!seen[$0]++' || true
+}
+
+# _real_part <partition or label, with or without /dev/> — nda0p3, whatever it is called
+# there; nothing for a label nobody can resolve
+_real_part() {
+    local part="${1#/dev/}" eli="" labels real
+    if [[ "${part}" == *.eli ]]; then part="${part%.eli}"; eli=".eli"; fi
+    if [[ "${part}" == */* ]]; then      # gpt/zfs0
+        labels=$(glabel status -s 2>/dev/null) || labels=""
+        real=$(awk -v l="${part}" '$1 == l { print $3; exit }' <<< "${labels}")
+        # diskid/DISK-<serial>p3: only the disk is on the list
+        if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+)$ ]]; then
+            real=$(awk -v l="${BASH_REMATCH[1]}" '$1 == l { print $3; exit }' <<< "${labels}")
+            real="${real:+${real}${BASH_REMATCH[2]}}"
+        fi
+        part="${real}"
+    fi
+    if [[ -n "${part}" ]]; then echo "${part}${eli}"; fi
+}
+
+# _other_pools — Imported, and not what this system runs from
+_other_pools() {
+    local own
+    own=$(_source_of /); own="${own%%/*}"
+    zpool list -H -o name 2>/dev/null | awk -v own="${own}" '$1 != own { print $1 }' || true
+}
 
 # _disk_of <partition or label, with or without /dev/ and .eli> — nda0p3 -> nda0
 _disk_of() {
-    local part="${1#/dev/}" real
+    local part
+    part=$(_real_part "$1")
     part="${part%.eli}"
-    if [[ "${part}" == */* ]]; then      # gpt/zfs0
-        real=$(glabel status -s 2>/dev/null | awk -v l="${part}" '$1 == l { print $3; exit }') || real=""
-        part="${real:-${part}}"
-    fi
-    # A label nobody could resolve is not a disk
-    if [[ "${part}" != */* ]]; then sed 's/[ps][0-9][0-9]*$//' <<< "${part}"; fi
+    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*$//' <<< "${part}"; fi
 }
 
 # _disk_of_pool <pool> — The disk its first device is on
@@ -229,13 +254,17 @@ _choose_found() {
 # resume_interrupted — Everything --resume needs before the phases go on. Dies with the
 # reason when there is nothing to go on with; nothing is changed until it returns.
 resume_interrupted() {
-    local entry kind what disk name closed
+    local entry kind what disk name closed pools
     find_interrupted
 
     if [[ ${#FOUND[@]} -eq 0 ]]; then
         closed=$(closed_containers | paste -sd' ' -)
         if [[ -n "${closed}" ]]; then
             die "No interrupted installation was found, but these partitions are encrypted and closed: ${closed}. Nothing was changed. Open the right one (geli attach ${closed%% *}) and run --resume again."
+        fi
+        pools=$(_other_pools | paste -sd' ' -)
+        if [[ -n "${pools}" ]]; then
+            die "No interrupted installation was found, but a pool that is imported already is not looked into: ${pools}. Nothing was changed. If it is that one: zpool export ${pools%% *}, and run --resume again."
         fi
         die "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh"
     fi
@@ -257,7 +286,9 @@ resume_interrupted() {
     rm -f "${CHECKPOINT_DIR}/preflight" "${CHECKPOINT_DIR}/mount_target"
     config_load "${CONFIG_FILE}" || die "The settings of the interrupted installation are damaged. Nothing was changed."
     # Only a pool has a name
-    if [[ "${kind}" == "mounted" ]]; then if [[ -n "${name}" ]]; then kind="zfs"; else kind="ufs"; fi; fi
+    if [[ "${kind}" == "mounted" ]]; then
+        if [[ -n "${name}" ]]; then kind="zfs"; else kind="ufs"; RESUME_ROOT_PART="${what}"; fi
+    fi
     : "${FS_PROFILE:=${kind}}"      # not named: finalize_config would take ZFS for granted
     export FS_PROFILE
     if [[ "${FS_PROFILE}" != "${kind}" ]]; then

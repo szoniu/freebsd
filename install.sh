@@ -66,6 +66,17 @@ source "${TUI_DIR}/summary.sh"
 source "${TUI_DIR}/progress.sh"
 
 # --- Cleanup trap ---
+# A dry run marks its phases as well. In /tmp the next run took them for its own progress
+# and skipped everything.
+_DRY_RUN_DIR=""
+own_dry_run_dir() {
+    if [[ "${DRY_RUN}" != "1" ]]; then return 0; fi
+    _DRY_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-dry-run.XXXXXX")
+    CHECKPOINT_DIR="${_DRY_RUN_DIR}/checkpoints"
+    export CHECKPOINT_DIR
+}
+remove_dry_run_dir() { if [[ -n "${_DRY_RUN_DIR}" ]]; then rm -rf "${_DRY_RUN_DIR}"; _DRY_RUN_DIR=""; fi; }
+
 cleanup() {
     local rc=$?
     stty echo </dev/tty 2>/dev/null || true
@@ -74,6 +85,7 @@ cleanup() {
     remove_bsdinstall_script || true
     release_probe || true
     remove_resume_copy || true
+    remove_dry_run_dir || true
     # Only what this process has mounted: a second ./install.sh, even --help, would
     # otherwise take the pool away from an installation that is still running.
     if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
@@ -238,7 +250,7 @@ main() {
     einfo "${INSTALLER_NAME} v${INSTALLER_VERSION}"
     einfo "========================================="
     einfo "Mode: ${MODE}"
-    [[ "${DRY_RUN}" == "1" ]] && ewarn "DRY-RUN mode enabled"
+    if [[ "${DRY_RUN}" == "1" ]]; then ewarn "DRY-RUN mode enabled"; own_dry_run_dir; fi
 
     case "${MODE}" in
         full)
