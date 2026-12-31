@@ -133,6 +133,90 @@ _emit_ufs_preamble() {
     [[ "${swap_token}" != "0" ]] && parts+=", ${swap_token} freebsd-swap"
     parts+=", auto freebsd-ufs /"
     printf 'PARTITIONS="%s GPT { %s }"\n' "${TARGET_DISK}" "${parts}"
+    if [[ "${GELI_ROOT:-0}" == "1" || ( "${SWAP_ENCRYPTION:-0}" == "1" && "${swap_token}" != "0" ) ]]; then
+        _emit_ufs_encryption "${swap_token}"
+    fi
+}
+
+# _emit_ufs_encryption — PARTITIONS has no words for GELI, so that one step is done here
+#
+# bsdinstall reads this part of the script into its own shell and then calls the step by
+# its name: a function of that name comes first. Everything after it (mount, extract, the
+# loader, fstab) goes on as it always does, with the encrypted names in the fstab.
+_emit_ufs_encryption() {
+    local swap_token="$1" boot="${BOOT_TYPE:-auto}"
+    if [[ "${boot}" == "auto" ]]; then boot="UEFI"; fi      # as in _emit_ufs_preamble
+    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q\n' \
+        "${TARGET_DISK}" "${boot}" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}"
+    cat <<'STEP'
+bsdinstall() {
+	if [ "$1" != scriptedpart ]; then command bsdinstall "$@"; return; fi
+	if [ "$UFS_GELI" = 1 ]; then ufs_encrypted_part; else command bsdinstall "$@"; fi
+	# .eli: a new key at every start, nobody has to type one. Next to an encrypted root a
+	# swap in the clear would give away what is in memory, its key included.
+	sed 's|^\([^[:space:]]*\)\([[:space:]].*[[:space:]]swap[[:space:]]\)|\1.eli\2|' "$PATH_FSTAB" > "$PATH_FSTAB.new"
+	mv "$PATH_FSTAB.new" "$PATH_FSTAB"
+	mkdir -p "$BSDINSTALL_TMPBOOT"
+	echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
+	echo 'aesni_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.aesni"
+}
+# ufs_part <type> [arguments of gpart add] - prints the name of the new partition
+ufs_part() {
+	ufs_type=$1; shift
+	gpart add -t "$ufs_type" "$@" "$UFS_DISK" | awk '{ print $1 }'
+}
+ufs_encrypted_part() {
+	gpart create -s gpt "$UFS_DISK"
+	case "$UFS_BOOT" in
+	*BIOS*)
+		ufs_part freebsd-boot -s 512k > /dev/null
+		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 "$UFS_DISK" ;;
+	esac
+	case "$UFS_BOOT" in
+	*UEFI*)
+		part=$(ufs_part efi -s "$UFS_ESP" -a 1m); [ -n "$part" ]
+		newfs_msdos -F 32 -c 1 -L EFISYS "/dev/$part"
+		printf '/dev/%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$part" >> "$PATH_FSTAB" ;;
+	esac
+	if [ "$UFS_SWAP" != 0 ]; then
+		part=$(ufs_part freebsd-swap -s "$UFS_SWAP" -a 1m); [ -n "$part" ]
+		printf '/dev/%s\tnone\tswap\tsw\t0\t0\n' "$part" >> "$PATH_FSTAB"
+	fi
+	part=$(ufs_part freebsd-ufs -a 1m); [ -n "$part" ]
+	# -g: the loader asks for the passphrase, /boot is encrypted as well
+	geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J "$UFS_PASSFILE" "/dev/$part"
+	geli attach -j "$UFS_PASSFILE" "/dev/$part"
+	newfs -U -j "/dev/$part.eli"
+	printf '/dev/%s.eli\t/\tufs\trw\t1\t1\n' "$part" >> "$PATH_FSTAB"
+}
+STEP
+}
+
+_GELI_PASSFILE=""      # set by this process only
+
+# _ask_geli_passphrase — For an encrypted UFS; for ZFS zfsboot asks by itself. Asked before
+# the disk is touched, and kept in memory (/tmp of the medium) until the disk is made.
+_ask_geli_passphrase() {
+    if [[ "${GELI_ROOT:-0}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local first second
+    while true; do
+        first=$(dialog_passwordbox "Disk Encryption" \
+            "Passphrase for the disk. It is asked for at every start.\n\nThe loader has an American keyboard and takes plain letters, digits and signs only. A lost passphrase cannot be recovered.") \
+            || die "No passphrase, no encrypted disk. Nothing was changed."
+        if [[ -z "${first}" ]]; then dialog_msgbox "Error" "The passphrase cannot be empty." || true; continue; fi
+        if [[ "${first}" == *[![:ascii:]]* ]]; then dialog_msgbox "Error" "Only letters without accents, digits and signs: the loader has no keys for the others." || true; continue; fi
+        second=$(dialog_passwordbox "Disk Encryption" "The same passphrase again:") || die "No passphrase, no encrypted disk. Nothing was changed."
+        if [[ "${first}" == "${second}" ]]; then break; fi
+        dialog_msgbox "Error" "The two do not match. Try again." || true
+    done
+    remove_geli_passfile
+    _GELI_PASSFILE=$(mktemp "${TMPDIR:-/tmp}/freebsd-installer-geli.XXXXXX") || die "Cannot keep the passphrase for bsdinstall"
+    printf '%s' "${first}" > "${_GELI_PASSFILE}"      # mktemp has made it 0600
+}
+
+# remove_geli_passfile — Also from the exit trap
+remove_geli_passfile() {
+    if [[ -n "${_GELI_PASSFILE}" ]]; then rm -f "${_GELI_PASSFILE}"; _GELI_PASSFILE=""; fi
 }
 
 # _emit_pkg_repo_conf — sh block that writes ${PKG_REPO_CONF} on the target.
@@ -351,6 +435,8 @@ bsdinstall_wipe_target() {
     umount -f "${MOUNTPOINT}" 2>/dev/null || true
     local p
     for p in $(gpart show -p "${TARGET_DISK}" 2>/dev/null | awk 'NF>=4 && $3 ~ /[ps][0-9]+$/{print $3}'); do
+        # Open, it would keep the partition table from being erased
+        if [[ -e "${ELI_DIR}/${p}.eli" ]]; then geli detach -f "/dev/${p}.eli" 2>/dev/null || true; fi
         zpool labelclear -f "/dev/${p}" 2>/dev/null || true
     done
     gpart destroy -F "${TARGET_DISK}" 2>/dev/null || true
@@ -365,6 +451,7 @@ remove_bsdinstall_script() {
 
 # bsdinstall_run — wipe + execute the scripted install.
 bsdinstall_run() {
+    _ask_geli_passphrase
     _choose_pool_name
     bsdinstall_generate_script
     _TARGET_MOUNTED=1     # from here on the pool and the mounts are of this process
@@ -380,6 +467,7 @@ bsdinstall_run() {
     # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
     # never run, and the file has the password hashes in it
     remove_bsdinstall_script
+    remove_geli_passfile
     _note_base_system
 }
 
@@ -454,6 +542,13 @@ bsdinstall_mount_target() {
     else
         local root_part esp_part
         root_part="${RESUME_ROOT_PART:-$(_resolve_part_by_type freebsd-ufs)}"      # there can be two
+        if [[ -n "${root_part}" && "${root_part}" != *.eli ]]; then
+            if [[ -e "${ELI_DIR}/${root_part}.eli" ]]; then
+                root_part+=".eli"
+            elif [[ "${GELI_ROOT:-0}" == "1" ]]; then
+                die "The new system on ${root_part} is encrypted and closed. Open it (geli attach ${root_part}) and run --resume."
+            fi
+        fi
         _target_is_free_or "/dev/${root_part:-none}"
         _TARGET_MOUNTED=1
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then

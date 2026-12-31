@@ -324,7 +324,7 @@ bectl activate pre-upgrade-2026-06-15     # ustaw jako trwały domyślny
 - **Dual-boot.** v0.1 robi **tylko whole-disk auto layout**. Auto-ZFS bezwarunkowo `gpart destroy -F` na każdym dysku docelowym i kasuje Windows/ESP bez drugiego pytania przy `nonInteractive=YES`. Dual-boot side-by-side (ręczne `PARTITIONS`/scriptedpart, reuse ESP) jest naszkicowany w zmiennych configu, ale **niepodłączony** — nie celuj tym w dysk, który chcesz zachować.
 - **Resume bez zapisanych ustawień.** `--resume` po restarcie działa od pierwszego zamontowania nowego systemu; ustawień, których nie zdążył zapisać, nie odtwarza z plików systemu (freebsd#2). Przerwany sam `bsdinstall` zaczyna się od nowa przez `--install`.
 - **Secure Boot.** Nieobsługiwany. Historia Secure Boot FreeBSD różni się od linuksowego MOK/shim; na razie wyłącz Secure Boot w firmware.
-- **GELI full-disk root** jest jako opcja, ale oznaczony eksperymentalnie na kapryśnym UEFI (GPD/Surface) — utracone hasło jest nieodwracalne; pod `nonInteractive=YES` zfsboot i tak zapyta o passphrase na konsoli.
+- **Szyfrowanie dysku (GELI)** jest opcją dla ZFS i dla UFS, eksperymentalną na kapryśnym UEFI (GPD/Surface): sprawdź odblokowanie przy starcie, zanim na nim polegniesz. Utraconego hasła nie da się odzyskać. Przy UFS o hasło pyta instalator, przy ZFS `bsdinstall`, także z `--non-interactive`. Przy starcie pyta program ładujący, z klawiaturą amerykańską. Wymiana obok zaszyfrowanego UFS jest zawsze szyfrowana. Partycja EFI zostaje jawna.
 
 ## Uruchamianie testów
 

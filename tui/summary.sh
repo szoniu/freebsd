@@ -52,7 +52,11 @@ screen_summary() {
         summary+="Filesystem:   UFS (soft-updates+journal, no bectl)\n"
     fi
     if [[ "${GELI_ROOT:-0}" == "1" ]]; then
-        summary+="Encryption:   GELI full-disk (verify boot-unlock on this HW)\n"
+        if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
+            summary+="Encryption:   GELI, bsdinstall asks for the passphrase (verify boot-unlock on this HW)\n"
+        else
+            summary+="Encryption:   GELI, root and swap; the passphrase is asked for next (verify boot-unlock on this HW)\n"
+        fi
     else
         summary+="Encryption:   none (root not encrypted)\n"
     fi
