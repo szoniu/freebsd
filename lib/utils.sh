@@ -226,6 +226,8 @@ checkpoint_set() {
     else
         touch "${CHECKPOINT_DIR}/${name}"
     fi
+    # What has been finished has to survive a power cut, together with this mark
+    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* && "${DRY_RUN:-0}" != "1" ]]; then sync; fi
     einfo "Checkpoint set: ${name}"
 }
 
@@ -299,44 +301,6 @@ RESUME_FOUND_PARTITION=""
 RESUME_FOUND_FSTYPE=""
 # RESUME_HAS_CONFIG — whether config file was found alongside checkpoints
 RESUME_HAS_CONFIG=0
-
-# _scan_partition_for_resume — Check a single partition for resume data
-# Usage: _scan_partition_for_resume /dev/sdX2 ext4
-# Sets: _SCAN_HAS_CHECKPOINTS, _SCAN_HAS_CONFIG, _SCAN_MOUNTPOINT
-# try_resume_from_disk — Look for a saved installer config on the target.
-# Returns 0 = config recovered, 2 = nothing found. v0.1 does NOT infer config
-# from an installed system the way the Linux family does; within-session resume
-# via /tmp checkpoints (screen_progress) covers crash-and-rerun. Full cross-reboot
-# disk-scan inference is a TODO.
-try_resume_from_disk() {
-    RESUME_FOUND_PARTITION=""
-    RESUME_FOUND_FSTYPE=""
-    export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE
-    # Same-session config in /tmp?
-    if [[ -e "${CONFIG_FILE}" || -L "${CONFIG_FILE}" ]]; then
-        if [[ "${CONFIG_GIVEN:-0}" != "1" ]]; then require_own_config; fi
-        RESUME_FOUND_PARTITION="${CONFIG_FILE}"
-        return 0
-    fi
-    # Try importing each visible ZFS pool read-only and reading our saved config.
-    local pool cfg probe copy found=0
-    probe=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 2
-    for pool in $(zpool import 2>/dev/null | awk '/^[[:space:]]*pool:/{print $2}'); do
-        if zpool import -fN -o readonly=on -R "${probe}" "${pool}" 2>/dev/null; then
-            cfg="${probe}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")"
-            if [[ -f "${cfg}" ]]; then
-                # It carries password hashes: a new file, not one that is there already
-                copy=$(mktemp "${CONFIG_FILE}.XXXXXX") && cp "${cfg}" "${copy}" && mv -f "${copy}" "${CONFIG_FILE}" && found=1 || true
-                RESUME_FOUND_PARTITION="${pool}"
-            fi
-            zpool export "${pool}" 2>/dev/null || true
-            # Only the one from the disk: somebody else can have put a file there by now
-            if [[ ${found} -eq 1 ]]; then rmdir "${probe}" 2>/dev/null || true; return 0; fi
-        fi
-    done
-    rmdir "${probe}" 2>/dev/null || true
-    return 2
-}
 
 bytes_to_human() {
     local bytes="$1"

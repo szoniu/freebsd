@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# resume.sh — --resume after a restart: find the interrupted installation on a disk and go on
+#
+# From the moment the new system is mounted, its progress and the settings are kept on it,
+# in RESUME_DIR_ON_TARGET. That directory exists only while the installation is unfinished.
+#
+# --resume never partitions and never formats. It looks at the disks read-only: what is on
+# them can be somebody else's.
+source "${LIB_DIR}/protection.sh"
+
+# Set by this process only, never taken from the environment
+_KEEP_DISK=0              # going on with what is on the disk: nothing may partition it
+_RESUME_COPY=""           # private directory with the settings and checkpoints found
+_PROBE_DIR="" _PROBE_POOL=""   # what is mounted for a look right now
+RESUME_POOL_ID=""         # two disks can both have a pool called zroot
+
+readonly _PROGRESS_CONFIG="freebsd-installer.conf"
+
+# --- Written during the installation ------------------------------------------
+
+# save_progress_on_target — Settings and checkpoints, on the new system from now on
+save_progress_on_target() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}"
+    # The settings carry the password hashes
+    mkdir -p "${dir}"
+    chmod 700 "${dir}"
+    config_save "${dir}/${_PROGRESS_CONFIG}"
+    checkpoint_migrate_to_target
+    sync
+}
+
+# forget_progress_on_target — The installation is finished: nothing to go on with, and the
+# system must not keep a copy of the hashes
+forget_progress_on_target() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    rm -rf "${MOUNTPOINT:?}${RESUME_DIR_ON_TARGET}"
+    sync
+}
+
+# --- A look at the disks ------------------------------------------------------
+
+# progress_state <root of a system> — "unfinished", "finished", or nothing
+progress_state() {
+    local dir="$1${RESUME_DIR_ON_TARGET}"
+    if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
+    if [[ -f "${dir}/checkpoints/finalize" ]]; then echo "finished"; else echo "unfinished"; fi
+}
+
+# release_probe — Let go of what was mounted for a look; also called on the way out
+release_probe() {
+    if [[ -n "${_PROBE_DIR}" ]]; then umount -f "${_PROBE_DIR}" 2>/dev/null || true; fi
+    if [[ -n "${_PROBE_POOL}" ]]; then zpool export -f "${_PROBE_POOL}" 2>/dev/null || true; fi
+    if [[ -n "${_PROBE_DIR}" ]]; then rmdir "${_PROBE_DIR}" 2>/dev/null || true; fi
+    _PROBE_DIR="" _PROBE_POOL=""
+}
+
+# _probe_pool <id> — Mount the root of a pool read-only on _PROBE_DIR
+# Under a name of our own: another pool with the same one may be imported.
+_probe_pool() {
+    local bootfs
+    _PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-look.XXXXXX") || return 1
+    _PROBE_POOL="look_$$"
+    if ! zpool import -f -N -t -o readonly=on -R "${_PROBE_DIR}" "$1" "${_PROBE_POOL}" 2>/dev/null; then
+        _PROBE_POOL=""; return 1
+    fi
+    bootfs=$(zpool get -H -o value bootfs "${_PROBE_POOL}" 2>/dev/null) || return 1
+    if [[ -z "${bootfs}" || "${bootfs}" == "-" ]]; then return 1; fi
+    zfs mount "${bootfs}" 2>/dev/null
+}
+
+# _probe_ufs <partition> — Mount a UFS partition read-only on _PROBE_DIR
+_probe_ufs() {
+    _PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-look.XXXXXX") || return 1
+    mount -r -t ufs "/dev/$1" "${_PROBE_DIR}" 2>/dev/null
+}
+
+# _pools_to_look_into — Ids of the pools that are not imported
+_pools_to_look_into() { zpool import 2>/dev/null | awk '$1 == "id:" { print $2 }' || true; }
+
+# _parts_of_type <type> — Partitions of that type on all disks
+_parts_of_type() { gpart show -p 2>/dev/null | awk -v t="$1" 'NF >= 4 && $4 == t { print $3 }' || true; }
+
+# _disk_of <partition or label, with or without /dev/ and .eli> — nda0p3 -> nda0
+_disk_of() {
+    local part="${1#/dev/}" real
+    part="${part%.eli}"
+    if [[ "${part}" == */* ]]; then      # gpt/zfs0
+        real=$(glabel status -s 2>/dev/null | awk -v l="${part}" '$1 == l { print $3; exit }') || real=""
+        part="${real:-${part}}"
+    fi
+    sed 's/[ps][0-9][0-9]*$//' <<< "${part}"
+}
+
+# _disk_of_pool <pool> — The disk its first device is on
+_disk_of_pool() {
+    local dev
+    dev=$(zpool list -v -H -P "$1" 2>/dev/null | awk '$1 ~ "^/dev/" { print $1; exit }') || dev=""
+    if [[ -n "${dev}" ]]; then _disk_of "${dev}"; fi
+}
+
+# closed_containers — Partitions that hold a GELI container nobody has opened
+closed_containers() {
+    local p
+    for p in $(_parts_of_type freebsd-zfs) $(_parts_of_type freebsd-ufs); do
+        if [[ ! -e "/dev/${p}.eli" ]] && geli dump "/dev/${p}" >/dev/null 2>&1; then echo "${p}"; fi
+    done
+}
+
+# _keep_copy <root of a system> — Its settings and checkpoints, in a private directory
+_keep_copy() {
+    local from="$1${RESUME_DIR_ON_TARGET}"
+    _RESUME_COPY=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-resume.XXXXXX") || return 1
+    mkdir -p "${_RESUME_COPY}/checkpoints"
+    ( umask 077; cp "${from}/${_PROGRESS_CONFIG}" "${_RESUME_COPY}/${_PROGRESS_CONFIG}" ) || return 1
+    cp "${from}/checkpoints/"* "${_RESUME_COPY}/checkpoints/" || return 1
+}
+
+# remove_resume_copy — It has the hashes in it
+remove_resume_copy() {
+    if [[ -n "${_RESUME_COPY}" ]]; then rm -rf "${_RESUME_COPY}"; fi
+    _RESUME_COPY=""
+}
+
+# is_own_dir <directory> — Made by root or by whoever runs this, and nobody else can write
+# to it. One of a fixed name in /tmp can be anybody's, and phases that are "done" are skipped.
+is_own_dir() {
+    local mode owner
+    [[ -d "$1" && ! -L "$1" ]] || return 1
+    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
+    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi
+    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]]
+}
+
+# --- --resume -----------------------------------------------------------------
+
+# find_interrupted — Look for an unfinished installation; sets FOUND (one line each:
+# <kind> <what to import or mount> <disk>) and FINISHED (the disks of finished ones)
+find_interrupted() {
+    FOUND=() FINISHED=()
+    local id part state disk
+
+    # Still mounted, by a run that was killed: nothing to import
+    state=$(progress_state "${MOUNTPOINT}")
+    if [[ "${state}" == "unfinished" ]]; then FOUND+=("mounted ${MOUNTPOINT} -"); return 0; fi
+
+    for id in $(_pools_to_look_into); do
+        if _probe_pool "${id}"; then
+            state=$(progress_state "${_PROBE_DIR}"); disk=$(_disk_of_pool "${_PROBE_POOL}")
+            case "${state}" in
+                unfinished) FOUND+=("zfs ${id} ${disk}") ;;
+                finished)   FINISHED+=("${disk}") ;;
+            esac
+        fi
+        release_probe
+    done
+    for part in $(_parts_of_type freebsd-ufs); do
+        if _probe_ufs "${part}"; then
+            state=$(progress_state "${_PROBE_DIR}"); disk=$(_disk_of "${part}")
+            case "${state}" in
+                unfinished) FOUND+=("ufs ${part} ${disk}") ;;
+                finished)   FINISHED+=("${disk}") ;;
+            esac
+        fi
+        release_probe
+    done
+}
+
+# _choose_found — Which of several; prints the line
+_choose_found() {
+    local -a items=()
+    local entry kind what disk
+    if [[ ${#FOUND[@]} -eq 1 ]]; then echo "${FOUND[0]}"; return 0; fi
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then return 1; fi
+    for entry in "${FOUND[@]}"; do
+        read -r kind what disk <<< "${entry}"
+        items+=("${entry}" "interrupted installation on ${disk} (${kind})")
+    done
+    dialog_menu "Which Installation Should Be Resumed" "${items[@]}"
+}
+
+# resume_interrupted — Everything --resume needs before the phases go on. Dies with the
+# reason when there is nothing to go on with; nothing is changed until it returns.
+resume_interrupted() {
+    local entry kind what disk closed ours="${CHECKPOINT_DIR}"
+    find_interrupted
+
+    if [[ ${#FOUND[@]} -eq 0 ]]; then
+        # Stopped between the base system and the first mount: known in this session only
+        if is_own_dir "${ours}" && [[ -f "${ours}/bsdinstall" ]] && config_is_ours "${CONFIG_FILE}"; then
+            _KEEP_DISK=1
+            return 0
+        fi
+        if [[ ${#FINISHED[@]} -gt 0 ]]; then
+            die "The installation on ${FINISHED[*]} is finished, there is nothing to resume. Nothing was changed. Restart into it."
+        fi
+        closed=$(closed_containers | paste -sd' ' -)
+        if [[ -n "${closed}" ]]; then
+            die "No interrupted installation was found, but these partitions are encrypted and closed: ${closed}. Nothing was changed. Open the right one (geli attach ${closed%% *}) and run --resume again."
+        fi
+        die "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh"
+    fi
+
+    entry=$(_choose_found) || die "More than one interrupted installation was found, and none was chosen: $(printf '%s; ' "${FOUND[@]}")nothing was changed."
+    read -r kind what disk <<< "${entry}"
+    case "${kind}" in
+        mounted) _keep_copy "${MOUNTPOINT}" ;;
+        zfs)     _probe_pool "${what}" && _keep_copy "${_PROBE_DIR}" && RESUME_POOL_ID="${what}" ;;
+        ufs)     _probe_ufs "${what}" && _keep_copy "${_PROBE_DIR}" ;;
+        *)       false ;;
+    esac || { release_probe; die "The settings of the interrupted installation cannot be read. Nothing was changed."; }
+    release_probe
+
+    CONFIG_FILE="${_RESUME_COPY}/${_PROGRESS_CONFIG}"
+    CHECKPOINT_DIR="${_RESUME_COPY}/checkpoints"
+    export CONFIG_FILE CHECKPOINT_DIR
+    # Checked again and mounted again, whatever was done before the restart
+    rm -f "${CHECKPOINT_DIR}/preflight" "${CHECKPOINT_DIR}/mount_target"
+    config_load "${CONFIG_FILE}" || die "The settings of the interrupted installation are damaged. Nothing was changed."
+    # Names of disks are given anew at every start
+    if [[ "${disk}" != "-" && -n "${disk}" && "${TARGET_DISK#/dev/}" != "${disk}" ]]; then
+        ewarn "The disk that was ${TARGET_DISK} is ${disk} now"
+        TARGET_DISK="${disk}"
+        export TARGET_DISK
+    fi
+    _KEEP_DISK=1
+    einfo "Resuming the installation on ${TARGET_DISK}: $(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -) done"
+}

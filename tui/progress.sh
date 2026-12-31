@@ -23,6 +23,8 @@ _run_phase() {
 
 # _phase_bsdinstall — destructive base install via bsdinstall(8).
 _phase_bsdinstall() {
+    # The last line of defence: --resume goes on with what is on the disk
+    if [[ "${_KEEP_DISK}" == "1" ]]; then die "--resume never partitions a disk, and the base system is not on ${TARGET_DISK}. Nothing was changed. To start over, run ./install.sh --install"; fi
     bsdinstall_run
 }
 
@@ -30,7 +32,7 @@ _phase_bsdinstall() {
 # it so a reformat clears them automatically.
 _phase_mount_target() {
     bsdinstall_mount_target
-    checkpoint_migrate_to_target 2>/dev/null || true
+    save_progress_on_target
 }
 
 # screen_progress — run all install phases.
@@ -52,12 +54,18 @@ screen_progress() {
         die "Invalid configuration — aborting before any destructive operation"
     fi
 
+    # Phases that are "done" are skipped, so nobody else may say which
+    if [[ -e "${CHECKPOINT_DIR}" || -L "${CHECKPOINT_DIR}" ]] && ! is_own_dir "${CHECKPOINT_DIR}"; then
+        ewarn "${CHECKPOINT_DIR} was not made by this installer, it is not used"
+        rm -rf "${CHECKPOINT_DIR}"
+    fi
+
     # Within-session resume: offer to continue if any checkpoint exists.
     local completed=0 cp
     for cp in "${CHECKPOINTS[@]}"; do
         checkpoint_reached "${cp}" && completed=$(( completed + 1 )) || true
     done
-    if (( completed > 0 )); then
+    if (( completed > 0 )) && [[ "${_KEEP_DISK}" != "1" ]]; then
         if dialog_yesno "Resume installation" \
             "Found ${completed} completed phase(s) from a previous run.\n\nResume from where it left off? (Choosing No clears progress and starts over — the disk will be wiped again.)"; then
             einfo "Resuming — ${completed} phase(s) already done"

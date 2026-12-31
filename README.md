@@ -297,7 +297,7 @@ Instalator rozwijany jest na realnym sprzęcie bootowanym z live memstick. Pętl
 1. **Boot** targetu z live media i bootstrap jak wyżej (`git clone … && bash install.sh`).
 2. **Fix na `main`** (na maszynie dev), push.
 3. Na targecie **`git pull`** w sklonowanym repo i **re-run** — bez przenagrywania pendrive'a.
-4. Przy przerwanej instalacji (panic, zerwane SSH, zasilanie) **`bash install.sh --resume`** skanuje checkpointy i wznawia od ostatniej ukończonej fazy.
+4. Przy przerwanej instalacji (panic, zerwane SSH, zasilanie) **`bash install.sh --resume`** szuka jej na dyskach (pule ZFS i partycje UFS, tylko do odczytu) i wznawia od ostatniej ukończonej fazy, także po restarcie. Nigdy nie partycjonuje: gdy nie ma czego wznawiać, mówi dlaczego i kończy. Zaszyfrowaną partycję (GELI) najpierw otwórz: `geli attach <partycja>`.
 
 Pomoce przy teście:
 
@@ -321,7 +321,7 @@ bectl activate pre-upgrade-2026-06-15     # ustaw jako trwały domyślny
 ## Znane ograniczenia / jeszcze niewspierane
 
 - **Dual-boot.** v0.1 robi **tylko whole-disk auto layout**. Auto-ZFS bezwarunkowo `gpart destroy -F` na każdym dysku docelowym i kasuje Windows/ESP bez drugiego pytania przy `nonInteractive=YES`. Dual-boot side-by-side (ręczne `PARTITIONS`/scriptedpart, reuse ESP) jest naszkicowany w zmiennych configu, ale **niepodłączony** — nie celuj tym w dysk, który chcesz zachować.
-- **Resume z disk-scanem przez reboot.** `bsdinstall` jest bezstanowy, brak natywnego resume. Nasz wrapper wznawia w sesji przez checkpointy; pełny **skan dysku przez reboot** (odkrycie na wpół zainstalowanego poola, export, re-wipe) jest częściowy — `--resume` jest pewny dla przerwanego przebiegu, który nie stracił `/tmp`.
+- **Resume bez zapisanych ustawień.** `--resume` po restarcie działa od pierwszego zamontowania nowego systemu; ustawień, których nie zdążył zapisać, nie odtwarza z plików systemu (freebsd#2). Przerwany sam `bsdinstall` zaczyna się od nowa przez `--install`.
 - **Secure Boot.** Nieobsługiwany. Historia Secure Boot FreeBSD różni się od linuksowego MOK/shim; na razie wyłącz Secure Boot w firmware.
 - **GELI full-disk root** jest jako opcja, ale oznaczony eksperymentalnie na kapryśnym UEFI (GPD/Surface) — utracone hasło jest nieodwracalne; pod `nonInteractive=YES` zfsboot i tak zapyta o passphrase na konsoli.
 
@@ -333,6 +333,7 @@ Testy są samodzielne — bez roota, bez prawdziwego sprzętu. Lecą pod `DRY_RU
 bash tests/test_config.sh        # round-trip zapisu/odczytu configu
 bash tests/test_hardware.sh      # detekcja sprzętu / mapowanie GPU + firmware
 bash tests/test_checkpoint.sh    # checkpoint set/reached/validate/migrate
+bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
 bash tests/test_bsdinstall.sh    # generacja pliku bsdinstall (preamble + setup script)
 bash tests/shellcheck.sh         # analiza statyczna / lint (potrzebny shellcheck)

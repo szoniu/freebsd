@@ -11,7 +11,10 @@ readonly INSTALLER_NAME="FreeBSD TUI Installer"
 : "${CHROOT_INSTALLER_DIR:=/tmp/freebsd-installer}"
 : "${LOG_FILE:=/tmp/freebsd-installer.log}"
 : "${CHECKPOINT_DIR:=/tmp/freebsd-installer-checkpoints}"
-: "${CHECKPOINT_DIR_SUFFIX:=/tmp/freebsd-installer-checkpoints}"
+# On the new system, until the installation is finished. Not under its /tmp: that is a
+# dataset of its own with ZFS, and may be emptied at a start.
+: "${RESUME_DIR_ON_TARGET:=/var/db/freebsd-installer}"
+: "${CHECKPOINT_DIR_SUFFIX:=${RESUME_DIR_ON_TARGET}/checkpoints}"
 : "${CONFIG_FILE:=/tmp/freebsd-installer.conf}"
 
 # Generated bsdinstall scripted-install file (preamble + setup script).

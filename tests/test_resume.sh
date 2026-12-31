@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# tests/test_resume.sh — --resume after a restart (freebsd#2)
+#
+# The disks are directories, and zpool, zfs, mount... are functions that answer as the
+# real ones did on FreeBSD 15.1 and write down what they were asked for.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "${T}"' EXIT
+export _FREEBSD_INSTALLER=1 SCRIPT_DIR LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIPT_DIR}/data"
+export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/tmp/session.conf" CHECKPOINT_DIR="${T}/tmp/cp" MOUNTPOINT="${T}/mnt" TMPDIR="${T}/tmp"
+export DRY_RUN=0 NON_INTERACTIVE=1 GUM_BACKEND=0
+unset ZFS_POOL_NAME HOSTNAME
+mkdir -p "${T}/tmp"
+for _m in constants logging utils dialog config resume hardware bsdinstall chroot; do source "${LIB_DIR}/${_m}.sh"; done
+source "${TUI_DIR}/progress.sh"
+
+PASS=0
+FAIL=0
+assert_eq() {
+    if [[ "$2" == "$3" ]]; then
+        echo "  PASS: $1"; (( PASS++ )) || true
+    else
+        echo "  FAIL: $1 — expected '$2', got '$3'"; (( FAIL++ )) || true
+    fi
+}
+
+# --- Disks --------------------------------------------------------------------
+# ${D}/<pool id or partition> is the tree of files; ${D}/pools has "<id> <name> <device>"
+D="${T}/disks"
+_reset() {
+    rm -rf "${D}" "${T:?}/mnt" "${T:?}/tmp"; mkdir -p "${D}" "${T}/mnt" "${T}/tmp"
+    : > "${D}/pools"; : > "${D}/ufs"; : > "${D}/geli"; : > "${T}/calls"; : > "${T}/imported"
+}
+# _system <pool id or partition> <settings: disk it was installed as, or -> <checkpoints>
+_system() {
+    local dir="${D}/$1/var/db/freebsd-installer"
+    mkdir -p "${D}/$1/etc"
+    if [[ "$2" == "-" ]]; then return 0; fi
+    mkdir -p "${dir}/checkpoints"
+    printf "TARGET_DISK='%s'\nHOSTNAME='box-%s'\nUSERNAME='jan'\nROOT_PASSWORD_HASH='\$6\$a\$b'\n" "$2" "$1" > "${dir}/freebsd-installer.conf"
+    local c; for c in $3; do touch "${dir}/checkpoints/${c}"; done
+}
+_pool() { echo "$1 $2 $3" >> "${D}/pools"; _system "$1" "$4" "${5:-}"; }
+_ufs() { echo "$1" >> "${D}/ufs"; _system "$1" "$2" "${3:-}"; }
+
+zpool() {
+    echo "zpool $*" >> "${T}/calls"
+    case "$1" in
+        import)
+            if [[ $# -eq 1 ]]; then while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n' "${name}" "${id}" "${name}"; done < "${D}/pools"; return 0; fi
+            local id="${*: -2:1}" as="${*: -1}" root="" a
+            while [[ $# -gt 0 ]]; do a="$1"; shift; if [[ "${a}" == -R ]]; then root="$1"; fi; done
+            grep -q "^${id} " "${D}/pools" || return 1
+            [[ ! -e "${D}/${id}.broken" ]] || return 1
+            echo "${as} ${id} ${root}" > "${T}/imported" ;;
+        get)    echo "${*: -1}/ROOT/default" ;;
+        list)   local id; id=$(cut -d' ' -f2 "${T}/imported"); printf '%s\t12G\n\t/dev/%s\t12G\n' "${*: -1}" "$(awk -v i="${id}" '$1 == i { print $3 }' "${D}/pools")" ;;
+        export) : > "${T}/imported" ;;
+    esac
+}
+zfs() { echo "zfs $*" >> "${T}/calls"; local as id root; read -r as id root < "${T}/imported"; cp -a "${D}/${id}/." "${root}/"; }
+mount() {
+    echo "mount $*" >> "${T}/calls"
+    if [[ $# -eq 0 ]]; then return 0; fi
+    cp -a "${D}/$(basename "${*: -2:1}")/." "${*: -1}/"
+}
+umount() { echo "umount $*" >> "${T}/calls"; if [[ "${*: -1}" == "${T}"/tmp/* ]]; then find "${*: -1}" -mindepth 1 -delete; fi; }
+gpart() {
+    echo "gpart $*" >> "${T}/calls"
+    local p; while read -r p; do echo "  40 100 ${p} freebsd-ufs (11G)"; done < "${D}/ufs"
+    while read -r _ _ p; do echo "  40 100 ${p} freebsd-zfs (13G)"; done < "${D}/pools"
+    while read -r p; do echo "  40 100 ${p} freebsd-zfs (13G)"; done < "${D}/geli"
+}
+glabel() { echo "  gpt/zfs0  N/A  nda1p3"; }
+geli() { grep -qx "$(basename "${*: -1}")" "${D}/geli"; }
+sync() { :; }
+
+# _resume — what is left of it: the state, or the reason for stopping
+_resume() {
+    (
+        resume_interrupted > "${T}/out" 2>&1
+        echo "keep=${_KEEP_DISK} disk=${TARGET_DISK:-} host=${HOSTNAME:-} done=$(command ls "${CHECKPOINT_DIR}" | paste -sd, -) pool=${RESUME_POOL_ID}"
+    ) || sed -n 's/^\[ERROR\] //p' "${T}/out" | head -1
+}
+_writes() { grep -vE '^(zpool import$|zpool import -f -N -t -o readonly=on |zpool (get|list|export) |zpool export -f look_|zfs mount look_|mount -r -t ufs |umount -f |gpart show |mount $|mount$)' "${T}/calls" || true; }
+
+# ------------------------------------------------------------------------------
+echo "=== Found on a pool ==="
+STARTED="bsdinstall gpu mount_target preflight"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"
+assert_eq "settings and checkpoints; mounting and preflight are done again" "keep=1 disk=vtbd1 host=box-111 done=bsdinstall,gpu pool=111" "$(_resume)"
+assert_eq "the disk was only read" "" "$(_writes)"
+assert_eq "…and let go" "" "$(cat "${T}/imported")"
+assert_eq "nothing is left in /tmp but the copy this run works on" "1" "$(find "${T}/tmp" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+_reset; _pool 111 zroot vtbd0p3 vtbd1 "${STARTED}"
+assert_eq "the disk has another name after the restart" "keep=1 disk=vtbd0 host=box-111 done=bsdinstall,gpu pool=111" "$(_resume)"
+_reset; _pool 111 zroot gpt/zfs0 ada0 "${STARTED}"
+assert_eq "…also when the pool is on a label" "disk=nda1" "$(_resume | grep -o 'disk=[^ ]*')"
+_reset; _pool 111 zroot ada1p4.eli ada0 "${STARTED}"
+assert_eq "…and on an opened container" "disk=ada1" "$(_resume | grep -o 'disk=[^ ]*')"
+
+echo "=== Found on UFS ==="
+_reset; _ufs vtbd0p5 -; _ufs da0p2 da0 "${STARTED}"
+assert_eq "next to the medium it runs from" "keep=1 disk=da0 host=box-da0p2 done=bsdinstall,gpu pool=" "$(_resume)"
+assert_eq "the disks were only read" "" "$(_writes)"
+
+echo "=== Nothing to go on with: says why, changes nothing ==="
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED} desktop finalize"
+assert_eq "a finished installation" "The installation on vtbd1 is finished, there is nothing to resume. Nothing was changed. Restart into it." "$(_resume)"
+_reset; _pool 111 tank vtbd1p3 -; _ufs da0p2 -
+assert_eq "somebody else's systems" "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh" "$(_resume)"
+assert_eq "…are only read" "" "$(_writes)"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "preflight"
+assert_eq "settings, but no base system" "No interrupted installation was found" "$(_resume | cut -c1-37)"
+_reset; echo vtbd1p4 > "${D}/geli"
+assert_eq "a closed container is named" "yes" "$([[ "$(_resume)" == *"encrypted and closed: vtbd1p4."*"geli attach vtbd1p4"* ]] && echo yes || echo no)"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; echo 'HOSTNAME="$(id)"' >> "${D}/111/var/db/freebsd-installer/freebsd-installer.conf"
+assert_eq "settings that cannot be trusted" "yes" "$([[ "$(cat <(_resume) "${T}/out")" == *"are damaged. Nothing was changed."* ]] && echo yes || echo no)"
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; touch "${D}/111.broken"; _pool 222 zroot da0p3 da0 "${STARTED}"
+assert_eq "a pool that cannot be imported does not hide the next one" "keep=1 disk=da0 host=box-222 done=bsdinstall,gpu pool=222" "$(_resume)"
+
+echo "=== Two of them ==="
+_reset; _pool 111 zroot vtbd1p3 vtbd1 "${STARTED}"; _pool 222 zroot da0p3 da0 "${STARTED}"
+assert_eq "nobody to ask: stops" "More than one interrupted installation was found" "$(_resume | cut -c1-48)"
+dialog_menu() { echo "$4"; }
+assert_eq "asks which" "keep=1 disk=da0 host=box-222 done=bsdinstall,gpu pool=222" "$(NON_INTERACTIVE=0 _resume)"
+dialog_menu() { return 1; }
+assert_eq "no choice is no consent" "More than one interrupted installation was found" "$(NON_INTERACTIVE=0 _resume | cut -c1-48)"
+unset -f dialog_menu
+assert_eq "the chosen one is mounted by its number, both are called zroot" "zpool import -f -N -R ${MOUNTPOINT} 222" "$(
+    _pool 1 x x -; : > "${T}/calls"; zpool() { echo "zpool $*" >> "${T}/calls"; if [[ "$1" == list ]]; then return 1; fi; }
+    FS_PROFILE=zfs TARGET_DISK=da0 RESUME_POOL_ID=222; bsdinstall_mount_target >/dev/null 2>&1 || true; grep 'import' "${T}/calls")"
+
+echo "=== The same session ==="
+_reset; mkdir -p "${T}/mnt/var/db"; cp -a "${D}/." "${T}/nothing" 2>/dev/null || true; _system killed vtbd1 "${STARTED}"; cp -a "${D}/killed/." "${T}/mnt/"
+assert_eq "killed, and the target is still mounted: nothing is imported" "keep=1 disk=vtbd1 host=box-killed done=bsdinstall,gpu pool= |" "$(_resume) |$(grep import "${T}/calls" || true)"
+_reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; printf "TARGET_DISK='da7'\n" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
+assert_eq "stopped before the first mount: the checkpoints of this session" "keep=1 done=bsdinstall" "$(_resume | sed 's/ disk=.*done/ done/; s/ pool=.*//')"
+chmod 777 "${CHECKPOINT_DIR}"
+assert_eq "…but not when anybody could have made them" "No interrupted installation" "$(_resume | cut -c1-27)"
+
+echo "=== --resume never partitions ==="
+assert_eq "the phase that would refuses" "yes" "$( ( _KEEP_DISK=1 TARGET_DISK=da0; bsdinstall_run() { echo WIPED; }; _phase_bsdinstall ) > "${T}/out" 2>&1 || true; grep -q 'never partitions' "${T}/out" && ! grep -q WIPED "${T}/out" && echo yes || echo no)"
+# _phases <keep> — which phases run, and whether there was a question
+_phases() {
+    (
+        _KEEP_DISK="$1"; _reset; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/gpu"
+        validate_config() { :; }; maybe_exec() { :; }; dialog_yesno() { echo QUESTION; return 1; }
+        for f in preflight_checks bsdinstall_run gpu_install desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize; do eval "${f}() { echo ${f}; }"; done
+        bsdinstall_mount_target() { echo mount; }; TARGET_DISK=da0
+        screen_progress 2>/dev/null | paste -sd' ' -
+    )
+}
+assert_eq "goes on without the question whose No wipes the disk" "preflight_checks mount desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize" "$(_phases 1)"
+assert_eq "without --resume the question is there, and No starts over" "QUESTION preflight_checks bsdinstall_run mount gpu_install desktop_install device_quirks_apply laptop_setup_apply install_extras system_finalize" "$(_phases 0)"
+
+echo "=== What is kept on the disk ==="
+_reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"
+( TARGET_DISK=da0 HOSTNAME=box ROOT_PASSWORD_HASH='$6$a$b'; save_progress_on_target >/dev/null 2>&1; checkpoint_set gpu >/dev/null 2>&1; echo "${CHECKPOINT_DIR}" > "${T}/where" )
+_kept="${T}/mnt/var/db/freebsd-installer"
+assert_eq "from the first mount on, under a fixed name" "checkpoints/bsdinstall checkpoints/gpu freebsd-installer.conf" "$(cd "${_kept}" && find . -type f | sed 's|^\./||' | sort | paste -sd' ' -)"
+assert_eq "for root only" "drwx------ -rw-------" "$(command ls -ld "${_kept}" "${_kept}/freebsd-installer.conf" | cut -c1-10 | paste -sd' ' -)"
+assert_eq "which is what --resume looks for" "unfinished" "$(progress_state "${T}/mnt")"
+touch "${_kept}/checkpoints/finalize"
+assert_eq "finalized, but not cleaned up yet" "finished" "$(progress_state "${T}/mnt")"
+forget_progress_on_target
+assert_eq "a finished system keeps no copy of the hashes" "" "$(command ls "${T}/mnt/var/db")"
+
+echo ""
+echo "=== Results ==="
+echo "Passed: ${PASS}"
+echo "Failed: ${FAIL}"
+[[ ${FAIL} -eq 0 ]] && exit 0 || exit 1

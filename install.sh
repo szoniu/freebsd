@@ -35,6 +35,7 @@ source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/hardware.sh"
 source "${LIB_DIR}/bsdinstall.sh"
 source "${LIB_DIR}/chroot.sh"
@@ -71,6 +72,8 @@ cleanup() {
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
+    release_probe || true
+    remove_resume_copy || true
     # Only what this process has mounted: a second ./install.sh, even --help, would
     # otherwise take the pool away from an installation that is still running.
     if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
@@ -206,14 +209,10 @@ preflight_checks() {
     einfo "Preflight checks passed"
 }
 
-# run_post_install — save config to target, unmount, offer reboot.
+# run_post_install — clear the progress kept on the target, unmount, offer reboot.
 run_post_install() {
     einfo "=== Post-installation ==="
-    if [[ "${DRY_RUN}" != "1" ]]; then
-        # Persist config to the target for cross-reboot --resume.
-        mkdir -p "${MOUNTPOINT}/var/db/freebsd-installer" 2>/dev/null || true
-        cp -f "${CONFIG_FILE}" "${MOUNTPOINT}/var/db/freebsd-installer/$(basename "${CONFIG_FILE}")" 2>/dev/null || true
-    fi
+    forget_progress_on_target
     chroot_teardown
     if dialog_yesno "Reboot" "Installation complete. Reboot now?"; then
         einfo "Rebooting..."
@@ -258,25 +257,18 @@ main() {
             run_post_install
             ;;
         resume)
-            local rc=0
-            try_resume_from_disk || rc=$?
+            is_root || die "--resume has to look at the disks: run it as root"
+            if [[ ${CONFIG_GIVEN} -eq 1 ]]; then die "--resume takes the settings from the disk; --config goes with --install"; fi
             init_dialog
-            case ${rc} in
-                0)
-                    config_load "${CONFIG_FILE}"
-                    deserialize_detected_oses
-                    finalize_config
-                    dialog_msgbox "Resume" "Recovered configuration. Resuming from the last checkpoint..."
-                    screen_progress
-                    run_post_install
-                    ;;
-                *)
-                    dialog_msgbox "Resume: Nothing Found" "No saved installation found. Starting a full install."
-                    run_configuration_wizard
-                    screen_progress
-                    run_post_install
-                    ;;
-            esac
+            resume_interrupted
+            if [[ -z "${_RESUME_COPY}" ]]; then config_load "${CONFIG_FILE}"; fi
+            deserialize_detected_oses
+            finalize_config
+            if [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
+                dialog_msgbox "Resume" "Found an interrupted installation on ${TARGET_DISK} (host ${HOSTNAME:-?}).\n\nIt goes on where it stopped. The disk is not partitioned again." || true
+            fi
+            screen_progress
+            run_post_install
             ;;
         *) die "Unknown mode: ${MODE}" ;;
     esac

@@ -329,7 +329,13 @@ bsdinstall_run() {
     fi
     try "Running bsdinstall (base system + bootloader + users)" \
         bsdinstall script "${BSDINSTALL_SCRIPT}"
+    # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
+    # never run, and the file has the password hashes in it
+    remove_bsdinstall_script
 }
+
+# _mounted_at <directory> — Is anything mounted there?
+_mounted_at() { mount | grep -F " on $1 (" >/dev/null; }
 
 # bsdinstall_mount_target — re-import/re-mount the freshly installed system at
 # ${MOUNTPOINT} so our post-install chroot phases can run. bsdinstall unmounts on
@@ -347,7 +353,8 @@ bsdinstall_mount_target() {
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
-            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${pool}"
+            # By its number when --resume knows it: another disk can have a "zroot" too
+            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${RESUME_POOL_ID:-${pool}}"
         fi
         # The root filesystem lives in the ACTIVE boot environment (e.g.
         # ${pool}/ROOT/default), which has canmount=noauto — neither `zpool
@@ -366,21 +373,25 @@ bsdinstall_mount_target() {
         # Best-effort — chroot_teardown unmounts /boot/efi for both profiles.
         local zfs_esp_part
         zfs_esp_part="$(_resolve_part_by_type efi)"
-        if [[ -n "${zfs_esp_part}" ]]; then
+        if [[ -n "${zfs_esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then
             mkdir -p "${MOUNTPOINT}/boot/efi"
             mount -t msdosfs "/dev/${zfs_esp_part}" "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
         fi
     else
         local root_part esp_part
         root_part="$(_resolve_part_by_type freebsd-ufs)"
-        [[ -n "${root_part}" ]] && try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+        if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
+            # After a power cut it is not clean, and would not be mounted for writing
+            if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -y "/dev/${root_part}"; fi
+            try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+        fi
         esp_part="$(_resolve_part_by_type efi)"
-        if [[ -n "${esp_part}" ]]; then
+        if [[ -n "${esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then
             mkdir -p "${MOUNTPOINT}/boot/efi"
             mount -t msdosfs "/dev/${esp_part}" "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
         fi
     fi
     # devfs + DNS for chrooted pkg
-    mount -t devfs devfs "${MOUNTPOINT}/dev" 2>/dev/null || true
+    if ! _mounted_at "${MOUNTPOINT}/dev"; then mount -t devfs devfs "${MOUNTPOINT}/dev" 2>/dev/null || true; fi
     cp -f /etc/resolv.conf "${MOUNTPOINT}/etc/resolv.conf" 2>/dev/null || true
 }
