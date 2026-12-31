@@ -327,6 +327,8 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
   renders sideways on the GPD Pocket 4; rotation is a desktop-layer concern only.
 - **Surface SAM keyboard/touchpad** is dead on Laptop 1-6 / Book 3 / Studio → an external USB
   keyboard+mouse is required even during install. Type Cover works (USB-HID).
+- **`efibootmgr` runs outside the chroot,** with the path under `${MOUNTPOINT}`. Inside, it cuts the path of the loader by
+  the length of the real mount point, and the entry leads to a file that is not there.
 - **`efibootmgr` ≠ Linux.** FreeBSD's takes `-l /path/to/loader.efi`, not `--disk`/`--part`.
   Don't copy a Linux invocation.
 
@@ -415,6 +417,7 @@ bash tests/test_validate.sh      # validate_config() pre-install safety gate
 bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backend check, example preset
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
+bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)

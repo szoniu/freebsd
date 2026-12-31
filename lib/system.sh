@@ -105,29 +105,39 @@ create_baseline_be() {
         chroot_sh 'bectl create freebsd-install-baseline 2>/dev/null || true'
 }
 
-# _system_reassert_efi_entry — re-pin a "FreeBSD" UEFI boot entry pointing at the
-# on-ESP loader. bsdinstall usually creates this already, so this is belt-and-
-# suspenders for firmware that dropped/reordered it. NOTE: FreeBSD efibootmgr(8)
-# is NOT the Linux one — it takes the loader by FILE PATH on the mounted ESP
-# (-l/--loader <path>), with -c/--create to add it and -a/--activate to mark it
-# bootable; it does NOT take Linux's --disk/--part. We do not pass --bootnext or
-# reshuffle BootOrder (that could strip a working dual-boot entry). Entirely
-# best-effort: skip silently on BIOS boot or if no loader file is found.
+# _system_reassert_efi_entry — a "FreeBSD" entry in the firmware for the loader on the ESP
+#
+# bsdinstall makes none when it is run from a script, and without one the machine starts only
+# because of the fallback, efi/boot/bootx64.efi; next to another system that one may win.
+#
+# Not from inside the chroot, as everything else here: efibootmgr looks up where the ESP is
+# mounted, gets the whole path (/mnt/boot/efi) and cuts that many characters off the path of
+# the loader. The entry said \freebsd\loader.efi, which is not there (15.1, 31.12.2026).
+#
+# FreeBSD's efibootmgr(8) is NOT the Linux one: the loader by its path on the mounted ESP, no
+# --disk/--part. No --bootnext, no change of BootOrder. Best-effort: the system is there.
 _system_reassert_efi_entry() {
     if ! is_efi; then
         einfo "BIOS boot — no EFI boot entry to assert"
         return 0
     fi
-    local loader
+    local loader esp
     loader="$(_system_efi_loader_path)"
     if [[ -z "${loader}" ]]; then
         ewarn "No FreeBSD loader found on the ESP — leaving the firmware boot entry as bsdinstall set it"
         return 0
     fi
-    # -c create, -a activate (mark bootable), -l loader path, -L label. Wrapped so
-    # a duplicate/clash just warns: bsdinstall almost certainly already added it.
-    try "Re-asserting FreeBSD UEFI boot entry (efibootmgr)" \
-        chroot_sh "efibootmgr --create --activate --loader ${loader} --label FreeBSD 2>/dev/null || true"
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then einfo "[DRY-RUN] would add a FreeBSD entry for ${loader} to the firmware"; return 0; fi
+    # Made by a run before this one: "nda0p1:/efi/freebsd/loader.efi"
+    esp="$(_resolve_part_by_type efi)"
+    if [[ "$(efibootmgr -v 2>/dev/null || true)" == *"${esp:-none}:${loader#/boot/efi} "* ]]; then
+        einfo "The firmware has an entry for this system already"
+        return 0
+    fi
+    einfo "Adding a FreeBSD entry to the firmware (efibootmgr)"
+    if ! efibootmgr --create --activate --loader "${MOUNTPOINT}${loader}" --label FreeBSD >> "${LOG_FILE}" 2>&1; then
+        ewarn "The firmware took no entry for FreeBSD. It can still be started from the disk itself (efi/boot/bootx64.efi)."
+    fi
 }
 
 # _system_write_postinstall_notes — drop a plain-text summary the user can read
