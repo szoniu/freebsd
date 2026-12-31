@@ -91,7 +91,7 @@ screen_progress() {
     # under it
     local other; other=$(_other_installer)
     if [[ "${DRY_RUN:-0}" != "1" && -n "${other}" ]]; then
-        die "Another installer is running: ${other}. Go back to it (tmux attach), or end it first. Nothing was changed."
+        die "Another installer is running: ${other% }. Go back to it (tmux attach), or end it first. Nothing was changed."
     fi
     # For the one after this. Without it only the open files give this one away.
     if [[ "${DRY_RUN:-0}" != "1" ]]; then echo "$$" 2>/dev/null > "${INSTALLER_PID_FILE}" || true; fi

@@ -429,7 +429,7 @@ echo "=== \"Go on where it stopped?\" in the same session ==="
 # _again <answer: 0 yes, 1 no, 128 Esc> — what is left of the progress, and whether the phases start
 _again() {
     ( _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; source "${SCRIPT_DIR}/tui/progress.sh"; _KEEP_DISK=0 answer="$1"
-      may_be_erased() { :; }; NON_INTERACTIVE=0      # tests/test_refusal.sh
+      may_be_erased() { :; }; _use_base_settings() { :; }; NON_INTERACTIVE=0      # tests/test_refusal.sh, test_interrupted.sh
       validate_config() { :; }; dialog_yesno() { return "${answer}"; }; _run_phase() { if [[ "$1" == bsdinstall ]]; then echo -n "$([[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skip || echo wipe) "; fi; }
       screen_progress 2>/dev/null ) || echo -n "stops "
     [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo kept || echo gone
@@ -468,7 +468,7 @@ _out=$(cd "${T}" && bash -c 'dir="$1"; T="$2"; shift 2
 assert_eq "the pool that was looked at is let go, the copy with the hashes deleted" "zpool export -f look_1|no hashes" "${_out}"
 # _strangers <mode> [owner] — do checkpoints in /tmp that anybody could have made count?
 _strangers() {
-    ( _reset; mkdir -m "$1" "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; _KEEP_DISK=0 NON_INTERACTIVE=0; owner="${2:-}"; validate_config() { :; }; dialog_yesno() { echo -n "asked "; return 0; }
+    ( _reset; mkdir -m "$1" "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; _KEEP_DISK=0 NON_INTERACTIVE=0; _use_base_settings() { :; }; owner="${2:-}"; validate_config() { :; }; dialog_yesno() { echo -n "asked "; return 0; }
       if [[ -n "${owner}" ]]; then command() { if [[ "$1" == ls ]]; then builtin command "$@" | sed "s/ $(id -u) / ${owner} /"; else builtin command "$@"; fi; }; fi
       _run_phase() { if [[ "$1" == bsdinstall ]]; then [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skipped || echo "not skipped"; fi; }; screen_progress 2>/dev/null )
 }

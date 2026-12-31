@@ -74,8 +74,8 @@ init_logging() {
     mkdir -p "$(dirname "${LOG_FILE}")"
     if [[ -n "$(_other_installer)" ]]; then
         LOG_FILE="${LOG_FILE}.$$"
-    elif [[ -e "${LOG_FILE}" && ! -f "${LOG_FILE}" ]]; then
-        return 0      # /dev/null: written to as it is, never deleted
+    elif [[ "${LOG_FILE}" == /dev/* && -c "${LOG_FILE}" && ! -L "${LOG_FILE}" ]]; then
+        return 0      # /dev/null: written to as it is, never deleted. A link to a disk is not that
     elif [[ -s "${LOG_FILE}" || -L "${LOG_FILE}" ]]; then
         # Of root, and this is --configure without: one of our own then
         if ! { rm -f "${LOG_FILE}.old" && mv -f "${LOG_FILE}" "${LOG_FILE}.old"; } 2>/dev/null; then LOG_FILE="${LOG_FILE}.$$"; fi

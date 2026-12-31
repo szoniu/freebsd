@@ -113,7 +113,11 @@ assert_eq "next to one that is running: a log of its own" "log.N the first one w
 echo "important" > "${T}/victim"; rm -f "${T}/l/"*; ln -s "${T}/victim" "${T}/l/log"
 _log_of >/dev/null
 assert_eq "a link that somebody has put there: the file behind it is as it was" "important" "$(cat "${T}/victim")"
-assert_eq "a device is written to, and not deleted" "pipe" "$( ( mkfifo "${T}/l/dev"; LOG_FILE="${T}/l/dev"; _other_installer() { :; }; init_logging & sleep 0.3; [[ -p "${T}/l/dev" ]] && echo pipe; kill $! 2>/dev/null ) 2>/dev/null)"
+# _touched <LOG_FILE> — what is deleted or renamed for it
+_touched() { ( LOG_FILE="$1"; _other_installer() { :; }; rm() { echo "rm ${*: -1}"; command rm "$@"; }; mv() { echo "mv ${*: -2:1}"; command mv "$@"; }; init_logging 2>/dev/null ) | sort -u | paste -sd' ' -; }
+assert_eq "a device is written to, and not deleted" "" "$(_touched /dev/null)"
+rm -f "${T}/l/"*; ln -s /dev/null "${T}/l/log"
+assert_eq "a link to one is not a device: root would write to the disk behind it" "-rw-------" "$(_touched "${T}/l/log" >/dev/null; command ls -l "${T}/l/log" | cut -c1-10)"
 _full() { ( ulimit -f 0; trap '' XFSZ; CONFIG_FILE="${T}/l/conf"; HOSTNAME=box; config_save "${T}/l/conf" ) >/dev/null 2>&1 && echo saved || echo "not saved"; }
 echo "old ones" > "${T}/l/conf"
 assert_eq "no room for the settings: the old ones stay, half of the new ones and the hashes in them do not" "not saved old ones 1" "$(_full) $(cat "${T}/l/conf") $(find "${T}/l" -name 'conf*' | wc -l | tr -d ' ')"
@@ -138,6 +142,13 @@ assert_eq "unattended, others: nobody has read it, stops" "stops" "$(NON_INTERAC
 assert_eq "…encryption that is not there, above all" "stops" "$(NON_INTERACTIVE=1 _again 'GELI_ROOT=1')"
 assert_eq "…and --erase says that the disk may go: starts over, with those of now" "zfs box ewa \$6\$a\$first none gone" "$(NON_INTERACTIVE=1 _again 'USERNAME=ewa; may_be_erased() { :; }; _ERASE_CONFIRMED=da0') $([[ -e "${CHECKPOINT_DIR}/bsdinstall" ]] && echo there || echo gone)"
 assert_eq "…the same settings with --erase: what is done is done" "zfs box jan \$6\$a\$first none there" "$(NON_INTERACTIVE=1 _again '_ERASE_CONFIRMED=da0') $([[ -e "${CHECKPOINT_DIR}/bsdinstall" ]] && echo there || echo gone)"
+_lost='rm "${CHECKPOINT_DIR}/base-settings"'
+assert_eq "nothing says what they were: asked; unattended it stops; --erase starts over" "asks: The First Settings Are Not Known|stops|gone" \
+    "$(_again "${_lost}" | grep 'First')|$(NON_INTERACTIVE=1 _again "${_lost}" | tail -1)|$(NON_INTERACTIVE=1 _again "${_lost}; may_be_erased() { :; }; _ERASE_CONFIRMED=da0" >/dev/null; [[ -e "${CHECKPOINT_DIR}/bsdinstall" ]] && echo there || echo gone)"
+_clear() { ( set -Eeuo pipefail; FS_PROFILE=zfs TARGET_DISK=da0 GELI_ROOT=1 ZFS_POOL_NAME=zroot RESUME_POOL_ID=7 _KEEP_DISK=1; mount() { :; }; zfs() { :; }; gpart() { :; }
+    zpool() { case "$*" in "list -v"*) printf 'zroot\t12G\n\t/dev/da0p4%s\t12G\n' "$1" | sed "s/list/${ELI:-}/" ;; "list "*) return 1 ;; "get "*) echo - ;; esac; }
+    dialog_yesno() { echo "asks: $1"; return 1; }; bsdinstall_mount_target 2>/dev/null; echo mounted ) || echo stops; }
+assert_eq "ZFS in the clear, and encryption is wanted: asked, as with UFS" "asks: The Disk Is NOT Encrypted stops / stops / mounted" "$(_clear | paste -sd' ' -) / $(NON_INTERACTIVE=1 _clear) / $(ELI=.eli _clear)"
 assert_eq "another disk was chosen since: stops" "stops" "$(_again 'TARGET_DISK=da1' | tail -1)"
 assert_eq "what was not set stays like that" "unset" "$(_again 'unset ARC_MAX_BYTES; HOSTNAME=new; ALSO=ARC_MAX_BYTES' | tail -1 | sed 's/^not set$/unset/')"
 assert_eq "for root only, there are hashes in it" "-rw-------" "$(_again : >/dev/null; command ls -l "${CHECKPOINT_DIR}/base-settings" | cut -c1-10)"

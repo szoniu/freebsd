@@ -563,7 +563,15 @@ _base_system_fits() {
 # the system, or UFS, and the phases write to the medium for want of a partition.
 _use_base_settings() {
     local var changed
-    if [[ "${_KEEP_DISK}" == "1" || ! -s "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" ]]; then return 0; fi
+    if [[ "${_KEEP_DISK}" == "1" ]]; then return 0; fi
+    # Made by an older version, or there was no room for them
+    if [[ ! -s "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" ]]; then
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The First Settings Are Not Known" \
+            "The base system on ${TARGET_DISK} is there already, and nothing says with which settings it was made: the passwords and the encryption may be others than those of now.\n\nGo on with it?"; then
+            die "Nothing says with which settings the base system on ${TARGET_DISK} was made. Nothing was changed. Start over: answer No to going on where it left off, or add --erase ${TARGET_DISK}."
+        fi
+        return 0
+    fi
     changed=$(_base_differences) || die "The settings of the base system cannot be read. Nothing was changed. Start again and answer No to going on where it left off."
     if [[ -n "${changed}" ]]; then
         # One of them can be the encryption: not without somebody who has read it
@@ -695,6 +703,14 @@ _target_is_free_or() {
     fi
 }
 
+# _go_on_in_the_clear <where> — Encryption is wanted, and the base system there has none
+_go_on_in_the_clear() {
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The Disk Is NOT Encrypted" "The settings ask for an encrypted disk, and the base system on $1 is NOT encrypted. That cannot be changed later, only by installing again.\n\nGo on without encryption?"; then
+        die "The disk is NOT encrypted, although the settings ask for it. Install again, or set GELI_ROOT=0. Nothing was changed."
+    fi
+    GELI_ROOT=0; export GELI_ROOT
+}
+
 # Somebody may have done it by hand in the shell of the menu: then "retry" has to be content
 # _import_pool <name> <number>
 _import_pool() {
@@ -745,6 +761,9 @@ bsdinstall_mount_target() {
             # Only now: on the way out whatever is ours gets exported, by its name
             _TARGET_MOUNTED=1
         fi
+        if [[ "${GELI_ROOT:-0}" == "1" ]] && ! zpool list -v -H -P "${pool}" 2>/dev/null | grep -q '/dev/[^[:space:]]*[.]eli'; then
+            _go_on_in_the_clear "pool ${pool}"
+        fi
         # The root filesystem lives in the ACTIVE boot environment (e.g.
         # ${pool}/ROOT/default), which has canmount=noauto — neither `zpool
         # import` nor `zfs mount -a` mounts it. Mount the bootfs explicitly, or
@@ -777,10 +796,7 @@ bsdinstall_mount_target() {
             elif [[ "${GELI_ROOT:-0}" == "1" ]]; then
                 # Asked for with a version before 31.12.2026, which did not do it, or asked for
                 # after the disk was made
-                if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The Disk Is NOT Encrypted" "The settings ask for an encrypted disk, and the base system on ${root_part} is NOT encrypted. That cannot be changed later, only by installing again.\n\nGo on without encryption?"; then
-                    die "The disk is NOT encrypted, although the settings ask for it. Install again, or set GELI_ROOT=0. Nothing was changed."
-                fi
-                GELI_ROOT=0; export GELI_ROOT
+                _go_on_in_the_clear "${root_part}"
             fi
         fi
         _target_is_free_or "/dev/${root_part:-none}"

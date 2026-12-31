@@ -426,7 +426,7 @@ resume_interrupted() {
     local entry kind what disk name closed pools mounted
     # Before its first mount there is nothing at /mnt to know it by
     mounted=$(_other_installer)
-    if [[ -n "${mounted}" ]]; then die "The installer is still running: ${mounted}. Go back to it (tmux attach), or end it, and run --resume again. Nothing was changed."; fi
+    if [[ -n "${mounted}" ]]; then die "The installer is still running: ${mounted% }. Go back to it (tmux attach), or end it, and run --resume again. Nothing was changed."; fi
     find_interrupted
 
     if [[ ${#FOUND[@]} -eq 0 ]]; then
