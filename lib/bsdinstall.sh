@@ -166,6 +166,7 @@ ufs_part() {
 	gpart add -t "$ufs_type" "$@" "$UFS_DISK" | awk '{ print $1 }'
 }
 ufs_encrypted_part() {
+	esp="" swap=""
 	gpart create -s gpt "$UFS_DISK"
 	case "$UFS_BOOT" in
 	*BIOS*)
@@ -174,20 +175,21 @@ ufs_encrypted_part() {
 	esac
 	case "$UFS_BOOT" in
 	*UEFI*)
-		part=$(ufs_part efi -s "$UFS_ESP" -a 1m); [ -n "$part" ]
-		newfs_msdos -F 32 -c 1 -L EFISYS "/dev/$part"
-		printf '/dev/%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$part" >> "$PATH_FSTAB" ;;
+		esp=$(ufs_part efi -s "$UFS_ESP" -a 1m); [ -n "$esp" ]
+		newfs_msdos -F 32 -c 1 -L EFISYS "/dev/$esp" ;;
 	esac
 	if [ "$UFS_SWAP" != 0 ]; then
-		part=$(ufs_part freebsd-swap -s "$UFS_SWAP" -a 1m); [ -n "$part" ]
-		printf '/dev/%s\tnone\tswap\tsw\t0\t0\n' "$part" >> "$PATH_FSTAB"
+		swap=$(ufs_part freebsd-swap -s "$UFS_SWAP" -a 1m); [ -n "$swap" ]
 	fi
 	part=$(ufs_part freebsd-ufs -a 1m); [ -n "$part" ]
 	# -g: the loader asks for the passphrase, /boot is encrypted as well
 	geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J "$UFS_PASSFILE" "/dev/$part"
 	geli attach -j "$UFS_PASSFILE" "/dev/$part"
 	newfs -U -j "/dev/$part.eli"
+	# The root first: bsdinstall unmounts from the end of the table
 	printf '/dev/%s.eli\t/\tufs\trw\t1\t1\n' "$part" >> "$PATH_FSTAB"
+	if [ -n "$esp" ]; then printf '/dev/%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$esp" >> "$PATH_FSTAB"; fi
+	if [ -n "$swap" ]; then printf '/dev/%s\tnone\tswap\tsw\t0\t0\n' "$swap" >> "$PATH_FSTAB"; fi
 }
 STEP
 }

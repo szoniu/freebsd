@@ -65,7 +65,9 @@ assert_eq "partitions" "gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m d
 assert_eq "encrypted before there is a file system, with the flag for the loader" "geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J FILE /dev/da0p3|geli attach -j FILE /dev/da0p3|newfs -U -j /dev/da0p3.eli" "$(_calls '^(geli|newfs) ')"
 assert_eq "with the passphrase that was typed" "passphrase: Tajne haslo|passphrase: Tajne haslo" "$(_calls '^passphrase')"
 assert_eq "the passphrase itself is not in the script" "0" "$(grep -c 'Tajne' "${T}/script")"
-assert_eq "root and swap by their encrypted names" "/dev/da0p1 /boot/efi msdosfs|/dev/da0p2.eli none swap|/dev/da0p3.eli / ufs" "$(awk '{ print $1, $2, $3 }' "${T}/etc/fstab" | sort | paste -sd'|' -)"
+# bsdinstall unmounts from the end of the table: with / behind /boot/efi that failed, and with
+# it the whole installation, right at its end
+assert_eq "root and swap by their encrypted names, the root first" "/dev/da0p3.eli / ufs|/dev/da0p1 /boot/efi msdosfs|/dev/da0p2.eli none swap" "$(awk '{ print $1, $2, $3 }' "${T}/etc/fstab" | paste -sd'|' -)"
 assert_eq "the kernel can open it" 'aesni_load="YES"|geom_eli_load="YES"' "$(cat "${T}/boot/loader.conf."* | sort | paste -sd'|' -)"
 assert_eq "bsdinstall makes no partitions of its own, everything else is its job" "bsdinstall mount" "$(_calls '^bsdinstall')"
 _script 'BOOT_TYPE=BIOS' >/dev/null
