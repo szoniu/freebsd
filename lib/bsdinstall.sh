@@ -141,10 +141,17 @@ _emit_ufs_preamble() {
 }
 
 # zfsboot_takes_names — Is the one of this system written as own_zfsboot below expects it?
+#
+# Every line it changes has to be there once, and no label in a form it would miss.
 : "${ZFSBOOT_PROG:=/usr/libexec/bsdinstall/zfsboot}"
 zfsboot_takes_names() {
-    [[ "$(grep -c 'efiboot\$index efi ' "${ZFSBOOT_PROG}" 2>/dev/null || true)" == "1" &&
-       "$(grep -c '^[[:space:]]*efibootpart="/dev/gpt/efiboot\$index"$' "${ZFSBOOT_PROG}" 2>/dev/null || true)" == "1" ]]
+    local line
+    [[ -r "${ZFSBOOT_PROG}" ]] || return 1
+    for line in 'efiboot\$index efi ' '^[[:space:]]*efibootpart="/dev/gpt/efiboot\$index"$' '^[[:space:]]*"\$efibootpart"' \
+                '^[[:space:]]*zpool list -Ho name [|] while read ' '^[[:space:]]*geli status [|] tail -n [+]2 [|] while read '; do
+        if [[ "$(grep -cE "${line}" "${ZFSBOOT_PROG}" || true)" != "1" ]]; then return 1; fi
+    done
+    ! grep -qE '(efi|boot|swap|zfs)([0-9]|[$][{]index[}])' "${ZFSBOOT_PROG}"
 }
 
 # _emit_partition_step — What bsdinstall leaves out when it makes the partitions
@@ -164,10 +171,10 @@ _emit_partition_step() {
     local swap_token="$1" swap_eli=0
     # Next to an encrypted root a swap in the clear would give away what is in memory, its key included
     if [[ "${GELI_ROOT:-0}" == "1" || "${SWAP_ENCRYPTION:-0}" == "1" ]]; then swap_eli=1; fi
-    printf 'OWN_ID=%s OWN_DISK=%q OWN_SWAP_ELI=%s OWN_ZFSBOOT=%q\n' \
+    # All of them, or one that is left in the environment would count
+    printf 'OWN_DEV=/dev UFS_STEP="" OWN_ID=%s OWN_DISK=%q OWN_SWAP_ELI=%s OWN_ZFSBOOT=%q\n' \
         "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" "${TARGET_DISK#/dev/}" "${swap_eli}" "${ZFSBOOT_PROG}"
     cat <<'STEP'
-: "${OWN_DEV:=/dev}"
 bsdinstall() {
 	case "$1" in
 	zfsboot)      own_zfsboot ;;
@@ -176,12 +183,17 @@ bsdinstall() {
 	esac
 	own_names
 }
-# own_zfsboot - the zfsboot of this system, with a label for every partition that is ours only
+# own_zfsboot - the zfsboot of this system, with a label for every partition that is ours only.
+# And it lets go of nothing by force: it would export every pool and close every encrypted
+# disk of the machine, in the middle of a backup too. Those on our disk are let go already.
 own_zfsboot() {
-	own=$(mktemp "$TMPDIR/zfsboot.XXXXXX")
-	sed -E "s/[a-z]+[$]index/&-$OWN_ID/g" "$OWN_ZFSBOOT" > "$own"
-	sh "$own" 2>&1
+	own=$(mktemp "${TMPDIR:-/tmp}/zfsboot.XXXXXX") own_rc=0
+	sed -E -e "s/[a-z]+[$]index/&-$OWN_ID/g" \
+	    -e 's/zpool list -Ho name [|] while read /: | while read /' \
+	    -e 's/geli status [|] tail -n [+]2 [|] while read /: | while read /' "$OWN_ZFSBOOT" > "$own" &&
+		sh "$own" 2>&1 || own_rc=$?
 	rm -f "$own"
+	return $own_rc
 }
 # own_names - no name of a disk in the fstab
 own_names() {
@@ -209,8 +221,9 @@ own_names() {
 	done
 	if [ "$OWN_SWAP_ELI" = 1 ]; then
 		mkdir -p "$BSDINSTALL_TMPBOOT"
-		echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
-		echo 'aesni_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.aesni"
+		# zfsboot has written its own, when the root is encrypted
+		[ -s "$BSDINSTALL_TMPBOOT/loader.conf.geli" ] || echo 'geom_eli_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.geli"
+		[ -s "$BSDINSTALL_TMPBOOT/loader.conf.aesni" ] || echo 'aesni_load="YES"' > "$BSDINSTALL_TMPBOOT/loader.conf.aesni"
 	fi
 }
 # own_label - $name for $part. Opened for writing and closed, it is looked at again: only then
@@ -601,6 +614,8 @@ _source_of() { mount -p | awk -v d="$1" '$2 == d { s = $1 } END { print s }'; }
 _target_is_free_or() {
     local source
     source=$(_source_of "${MOUNTPOINT}")
+    # bsdinstall mounts it by its label
+    if [[ "${source}" == /dev/* ]]; then source="/dev/$(_real_part "${source}")"; fi
     # shellcheck disable=SC2053  # a pattern
     if [[ -n "${source}" && "${source}" != $1 ]]; then
         die "${source} is mounted at ${MOUNTPOINT}, and it is not the new system. Unmount it and run the installer again. Nothing was changed."

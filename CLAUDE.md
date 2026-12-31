@@ -338,8 +338,10 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **No name of a disk in the fstab, and no label another disk can have** (`_emit_partition_step`). `zfsboot` gives every
   disk the same labels and then goes by them: next to another FreeBSD it formatted `/dev/gpt/efiboot0`, the ESP of THAT
   disk. And `nda0p3` as swap is somebody else's partition once one more disk is in. So `own_zfsboot` runs a copy of
-  zfsboot with a number behind every label, and `own_names` puts labels in the fstab. An encrypted root goes by its UFS
-  label: which name its provider gets is up to the loader. New FreeBSD: look at `zfsboot_takes_names` first.
+  zfsboot with a number behind every label and without its `zpool export -f` and `geli detach -f` of everything, and
+  `own_names` puts labels in the fstab. A UFS root goes by the label of the file system: encrypted, which name its
+  provider gets is up to the loader. New FreeBSD: look at `zfsboot_takes_names` first; when it says no, `zfs_refusal`
+  keeps ZFS away from machines with another FreeBSD.
 - **Compare a device with `kern.disks` (`_whole_disk`), do not cut the end off its name:** the medium of 15.1 is `da0s2a`.
 - **`bsddialog` is not a TUI backend here.** `check_dependencies` and `init_dialog` both ask `_find_dialog_backend`
   (`lib/dialog.sh`), which counts the bundled gum — on the install media it is the only usable one.

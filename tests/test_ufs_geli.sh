@@ -41,7 +41,7 @@ cat > "${T}/bin/geli" <<'SH'
 while [ $# -gt 0 ]; do case "$1" in -J|-j) echo "passphrase: $(cat "$2")" >> "${CALLS}"; a="$a $1 FILE"; shift 2 ;; *) a="$a $1"; shift ;; esac; done
 echo "geli$a" >> "${CALLS}"; [ -z "${GELI_FAILS:-}" ]
 SH
-printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; mkdir -p "${OWN_DEV}/ufs"; : > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
+printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; case "$3" in *.eli) ;; *) [ -z "${WANT_ELI:-}" ] || exit 1 ;; esac; mkdir -p "${OWN_DEV}/ufs"; : > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
 for _c in newfs newfs_msdos bsdinstall; do printf '#!/bin/sh\necho "%s $*" >> "${CALLS}"\n' "${_c}" > "${T}/bin/${_c}"; done
 # As scriptedpart does it: the table of file systems is its result
 cat >> "${T}/bin/bsdinstall" <<'SH'
@@ -55,7 +55,7 @@ _script() {
       FS_PROFILE=ufs TARGET_DISK=da0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b' SWAP_TYPE=partition SWAP_SIZE_MIB=2048 BOOT_TYPE=UEFI GELI_ROOT=1 SWAP_ENCRYPTION=0
       eval "$1"; BSDINSTALL_SCRIPT="${T}/script"; _GELI_PASSFILE="${T}/pass"; printf 'Tajne haslo' > "${T}/pass"
       bsdinstall_generate_script >/dev/null 2>&1
-      sed '/^#!\/bin\/sh/,$d; s/^OWN_ID=[0-9a-f]* /OWN_ID=ID /' "${T}/script" > "${T}/preamble"
+      sed '/^#!\/bin\/sh/,$d; s|^OWN_DEV=/dev \(.*\) OWN_ID=[0-9a-f]* |OWN_DEV=${OWN_DEV} \1 OWN_ID=ID |' "${T}/script" | sed "s|OWN_DEV=[$]{OWN_DEV}|OWN_DEV=${T}/devs|" > "${T}/preamble"
       rm -rf "${T}/devs"; mkdir "${T}/devs"
       PATH="${T}/bin:${PATH}" OWN_DEV="${T}/devs" PATH_FSTAB="${T}/etc/fstab" BSDINSTALL_TMPETC="${T}/etc" BSDINSTALL_TMPBOOT="${T}/boot" \
         sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; bsdinstall scriptedpart "$PARTITIONS"; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
@@ -66,6 +66,8 @@ echo "=== The encrypted layout ==="
 assert_eq "the script goes on after our step" "done" "$(_script :)"
 assert_eq "partitions" "gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m da0|gpart add -t freebsd-swap -s 2g -a 1m da0|gpart add -t freebsd-ufs -a 1m da0" "$(_calls '^gpart [^m]')"
 assert_eq "encrypted before there is a file system, with the flag for the loader" "geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J FILE /dev/da0p3|geli attach -j FILE /dev/da0p3|newfs -U -j /dev/da0p3.eli" "$(_calls '^(geli|newfs) ')"
+assert_eq "a label for the file system inside, before it is mounted" "tunefs -L rootID /dev/da0p3.eli" "$(_calls '^tunefs')"
+assert_eq "…and for the two partitions, each its own" "gpart modify -i 1 -l efiboot-ID da0|gpart modify -i 2 -l swap-ID da0" "$(_calls '^gpart modify' | tr '|' '\n' | sort | paste -sd'|' -)"
 assert_eq "with the passphrase that was typed" "passphrase: Tajne haslo|passphrase: Tajne haslo" "$(_calls '^passphrase')"
 assert_eq "the passphrase itself is not in the script" "0" "$(grep -c 'Tajne' "${T}/script")"
 # bsdinstall unmounts from the end of the table: with / behind /boot/efi that failed, and with

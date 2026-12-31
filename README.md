@@ -14,14 +14,14 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 
 > ## Drugi dysk w komputerze
 >
-> Wersje sprzed 31.12.2026 niszczyły dane na **innym** dysku niż wybrany: formatowały partycję EFI drugiego dysku z FreeBSD i wpisywały wymianę po nazwie dysku, którą po dołożeniu dysku przejmuje inny. Teraz każda instalacja daje partycjom etykiety, których nie ma żaden inny dysk, i tylko ich używa. Sprawdzone na dwóch dyskach w maszynie wirtualnej z prawdziwym `bsdinstall` 15.1, na prawdziwym sprzęcie jeszcze nie.
+> Wersje sprzed 31.12.2026 niszczyły dane na **innym** dysku niż wybrany: formatowały partycję EFI drugiego dysku z FreeBSD i wpisywały wymianę po nazwie dysku, którą po dołożeniu dysku przejmuje inny. Teraz każda instalacja daje partycjom etykiety, których nie ma żaden inny dysk, i tylko one są w `/etc/fstab`. Cudzych pul i otwartych zaszyfrowanych dysków też już nie odłącza. Sprawdzone na dwóch dyskach w maszynie wirtualnej z prawdziwym `bsdinstall` 15.1, na prawdziwym sprzęcie jeszcze nie.
 >
 > Instalator **odmawia**, zanim czegokolwiek dotknie, gdy:
 >
 > - **wybrany dysk to nośnik, z którego działa,** albo nazwa w pliku ustawień nie jest nazwą całego dysku;
 > - **plik ustawień prosi o dual-boot** (`PARTITION_SCHEME` inny niż `auto`): ta wersja zawsze kasuje cały dysk;
 > - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia, chyba że dodasz `--erase <dysk>`;
-> - **na innym dysku jest partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (nowsze wydanie FreeBSD): nie wiadomo, którą partycję by sformatował.
+> - **wybierasz ZFS, na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (inne wydanie FreeBSD niż 15.1): nie wiadomo, którą partycję by sformatował. UFS tego nie dotyczy.
 >
 > **System zainstalowany starszą wersją** ma wymianę po nazwie dysku (`grep swap /etc/fstab` pokazuje np. `/dev/nda0p3`). Zanim dołożysz drugi dysk, zamień wpis na etykietę: `gpart modify -i 3 -l wymiana-moj nda0`, potem w `/etc/fstab` `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`. Numer partycji sprawdź przez `gpart show -p`.
 > Po awarii używaj `--resume`: `--install` zaczyna od nowa.

@@ -32,11 +32,18 @@ assert_eq() {
     fi
 }
 
-# The lines of the real zfsboot (15.1, 860-972) that name the partitions, and its fstab
+# The lines of the real zfsboot (15.1, 809-972) that let go of everything, those that name the
+# partitions, and its fstab
 cat > "${ZFSBOOT_PROG}" <<'SH'
 #!/bin/sh
 disk=$ZFSBOOT_DISKS index=0 align_small="-a 4k" align_big="-a 1m"
 f_eval_catch() { "$@" || exit 1; }
+	zpool list -Ho name | while read z_name; do
+		f_eval_catch zpool export -f $z_name
+	done
+	geli status | tail -n +2 | while read g_name g_status g_component; do
+		f_eval_catch geli detach -f $g_name
+	done
 			f_eval_catch gpart add \
 			             "$align_small" efiboot$index efi 260M \
 			             $disk || return $FAILURE
@@ -66,9 +73,11 @@ case "$1" in
     modify) echo "$5 ${6}p$3" > "${T_PENDING}" ;;
 esac
 SH
+printf '#!/bin/sh\ncase "$1" in list) echo tank ;; *) echo "zpool $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/zpool"
+printf '#!/bin/sh\ncase "$1" in status) printf "Name Status Components\\nda0p5.eli ACTIVE da0p5\\n" ;; *) echo "geli $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/geli"
 printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; echo "$3" | sed "s|/dev/||" > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
 printf '#!/bin/sh\necho "formats $(cat "${OWN_DEV}/${1#/dev/}")" >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
-printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; [ -e "${OWN_DEV}/gpt/$l" ] || echo "$p" > "${OWN_DEV}/gpt/$l"; echo "$p" > "${OWN_DEV}/$p"; : > "${T_PENDING}"; fi\n' > "${T}/bin/sleep"
+printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; [ ! -s "${OWN_DEV}/$p" ] || exit 0; [ -e "${OWN_DEV}/gpt/$l" ] || echo "$p" > "${OWN_DEV}/gpt/$l"; echo "$p" > "${OWN_DEV}/$p"; : > "${T_PENDING}"; fi\n' > "${T}/bin/sleep"
 cat > "${T}/bin/bsdinstall" <<'SH'
 #!/bin/sh
 echo "bsdinstall $1" >> "${CALLS}"
@@ -79,12 +88,12 @@ chmod +x "${T}/bin/"*; export T_PENDING="${T}/pending"
 
 # _run <settings> [labels that are there: <label> <partition>]... — the partitions of da1
 _run() {
-    ( : > "${CALLS}"; : > "${T_PENDING}"; rm -rf "${OWN_DEV}" "${T:?}/etc" "${T:?}/boot"; mkdir -p "${OWN_DEV}/gpt" "${OWN_DEV}/ufs" "${T}/etc" "${T}/boot"
+    ( : > "${CALLS}"; : > "${T_PENDING}"; rm -rf "${T:?}/dev" "${T:?}/etc" "${T:?}/boot"; mkdir -p "${T}/dev/gpt" "${T}/dev/ufs" "${T}/etc" "${T}/boot"
       TARGET_DISK=da1 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b' SWAP_TYPE=partition SWAP_SIZE_MIB=2048 BOOT_TYPE=UEFI GELI_ROOT=0 SWAP_ENCRYPTION=0
       eval "$1"; shift
-      while [[ $# -gt 0 ]]; do echo "$2" > "${OWN_DEV}/gpt/$1"; shift 2; done
+      while [[ $# -gt 0 ]]; do echo "$2" > "${T}/dev/gpt/$1"; shift 2; done
       BSDINSTALL_SCRIPT="${T}/script"; bsdinstall_generate_script >/dev/null 2>&1
-      sed '/^#!\/bin\/sh/,$d; s/^OWN_ID=[0-9a-f]* /OWN_ID=ID /' "${T}/script" > "${T}/preamble"
+      sed '/^#!\/bin\/sh/,$d; s/ OWN_ID=[0-9a-f]* / OWN_ID=ID /' "${T}/script" | sed "s|^OWN_DEV=/dev |OWN_DEV=${T}/dev |" > "${T}/preamble"
       PATH="${T}/bin:${PATH}" PATH_FSTAB="${T}/etc/fstab" BSDINSTALL_TMPBOOT="${T}/boot" \
         sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
 }
@@ -95,16 +104,19 @@ _is() { local n="${1#/dev/}"; cat "${OWN_DEV}/${n%.eli}"; }
 echo "=== ZFS next to another FreeBSD ==="
 assert_eq "it goes on" "done" "$(_run FS_PROFILE=zfs efiboot0 da0p1 swap0 da0p3 zfs0 da0p4)"
 assert_eq "the boot partition of the new disk is formatted, not that of the other" "formats da1p1" "$(grep formats "${CALLS}")"
+assert_eq "no pool and no encrypted disk of the machine is taken away" "" "$(grep -E '^(zpool|geli)' "${CALLS}")"
 assert_eq "the fstab names no disk" "/dev/gpt/efiboot0-ID /dev/gpt/swap-ID" "$(_fstab)"
 assert_eq "…and means the new one" "da1p1 da1p3" "$(for _n in $(_fstab); do _is "${_n}"; done | paste -sd' ' -)"
 assert_eq "every label has the number in it" "0" "$(grep '^gpart add' "${CALLS}" | grep -vc -- '-ID ')"
 assert_eq "the copy of zfsboot is not left behind" "" "$(find "${T}/tmp" -name 'zfsboot*')"
 assert_eq "…the one of the system is as it was" "0" "$(grep -c -- '-ID' "${ZFSBOOT_PROG}")"
 assert_eq "the rest is up to bsdinstall" "bsdinstall mount" "$(grep '^bsdinstall' "${CALLS}" | paste -sd' ' -)"
+assert_eq "zfsboot fails: it stops, and no copy is left either" "stopped" "$(sed -i.old 's|^disk=|exit 3; disk=|' "${ZFSBOOT_PROG}"; _run FS_PROFILE=zfs; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}"; find "${T}/tmp" -name 'zfsboot*' | paste -sd' ' -)"
+assert_eq "what is left in the environment does not count" "done /dev/gpt/efiboot-ID" "$(UFS_STEP='echo TAKEN' OWN_DEV=/nowhere _run FS_PROFILE=ufs | paste -sd' ' -) $(_fstab | cut -d' ' -f1)"
 _run 'FS_PROFILE=zfs SWAP_ENCRYPTION=1' >/dev/null
 assert_eq "encrypted swap" "/dev/gpt/efiboot0-ID /dev/gpt/swap-ID.eli" "$(_fstab)"
 assert_eq "…the kernel can open it" "1" "$(cat "${T}/boot/loader.conf."* 2>/dev/null | grep -c geom_eli_load)"
-_run 'FS_PROFILE=zfs GELI_ROOT=1' >/dev/null
+assert_eq "encrypted root: it goes on" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1')"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"
 
 echo "=== UFS ==="
@@ -113,7 +125,7 @@ assert_eq "the fstab names no disk" "/dev/gpt/efiboot-ID /dev/gpt/swap-ID /dev/u
 assert_eq "…and means the new one" "da1p1 da1p2 da1p3" "$(for _n in $(_fstab); do _is "${_n}"; done | paste -sd' ' -)"
 
 echo "=== Two installations do not get the same names ==="
-_id() { ( FS_PROFILE=zfs TARGET_DISK=da1 BSDINSTALL_SCRIPT="${T}/s"; bsdinstall_generate_script >/dev/null 2>&1; sed -n 's/^OWN_ID=\([0-9a-f]*\) .*/\1/p' "${T}/s" ); }
+_id() { ( FS_PROFILE=zfs TARGET_DISK=da1 BSDINSTALL_SCRIPT="${T}/s"; bsdinstall_generate_script >/dev/null 2>&1; sed -n 's/.* OWN_ID=\([0-9a-f]*\) .*/\1/p' "${T}/s" ); }
 _a="$(_id)" _b="$(_id)"
 assert_eq "eight digits" "yes" "$([[ "${_a}" =~ ^[0-9a-f]{8}$ ]] && echo yes || echo "no: ${_a}")"
 assert_eq "…others the next time" "yes" "$([[ -n "${_a}" && "${_a}" != "${_b}" ]] && echo yes || echo no)"
@@ -121,8 +133,14 @@ assert_eq "…others the next time" "yes" "$([[ -n "${_a}" && "${_a}" != "${_b}"
 echo "=== A zfsboot that is written in another way ==="
 _known() { zfsboot_takes_names && echo known || echo unknown; }
 assert_eq "this one is known" "known" "$(_known)"
-sed -i.old 's|efibootpart="/dev/gpt/efiboot$index"|efibootpart="/dev/gpt/efi$index"|' "${ZFSBOOT_PROG}"
-assert_eq "it goes by another label" "unknown" "$(_known)"
+cp "${ZFSBOOT_PROG}" "${T}/good"
+_changed() { sed "$1" "${T}/good" > "${ZFSBOOT_PROG}"; _known; }
+assert_eq "it goes by another label" "unknown" "$(_changed 's|efibootpart="/dev/gpt/efiboot$index"|efibootpart="/dev/gpt/efi$index"|')"
+assert_eq "it formats something else" "unknown" "$(_changed 's|"$efibootpart"$|"/dev/gpt/efiboot0"|')"
+assert_eq "a label in braces" "unknown" "$(_changed 's|gptboot$index|gptboot${index}|')"
+assert_eq "one that is always the same" "unknown" "$(_changed 's|zfs$index|zfs0|')"
+assert_eq "it lets go of the pools in another way" "unknown" "$(_changed 's|zpool list -Ho name|zpool list -H|')"
+assert_eq "…of the encrypted disks" "unknown" "$(_changed 's|geli status .*while|geli list \| while|')"
 assert_eq "there is none" "unknown" "$(ZFSBOOT_PROG=/no/such/file _known)"
 
 echo ""

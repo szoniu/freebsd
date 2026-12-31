@@ -36,6 +36,15 @@ screen_filesystem_select() {
         return "${TUI_BACK}"
     fi
 
+    if [[ "${choice}" == "zfs" ]]; then
+        local why; why=$(zfs_refusal "${TARGET_DISK:-}")
+        if [[ -n "${why}" ]]; then
+            dialog_msgbox "No ZFS Next to This Disk" "${why}\n\nNothing was changed." || true
+            # A rehearsal goes on
+            if [[ "${DRY_RUN:-0}" != "1" ]]; then screen_filesystem_select; return; fi
+        fi
+    fi
+
     FS_PROFILE="${choice}"
     export FS_PROFILE
 
