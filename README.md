@@ -12,6 +12,17 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 > Runbook testu na żywym sprzęcie: [`docs/LIVE-TEST.md`](docs/LIVE-TEST.md). Status: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 > **Zanim wymażesz dysk:** checklist sprzętowy na live USB — [`docs/LIVE-USB-CHECKLIST.md`](docs/LIVE-USB-CHECKLIST.md) + `tests/live-hw-check.sh` (krok [5](#5-sprawdź-sprzęt-zanim-wymażesz-dysk) niżej). Co realnie działa na FreeBSD jako daily driver: [`docs/DAILY-DRIVER-AUDIT.md`](docs/DAILY-DRIVER-AUDIT.md).
 
+> ## ⚠️ Na razie nie instaluj na komputerze z drugim dyskiem
+>
+> Przegląd z 31.12.2026 (próby na prawdziwym `bsdinstall` z FreeBSD 15.1 w maszynie wirtualnej, na wersji `d5bf0ce`) znalazł błędy, które niszczą dane na **innym** dysku niż wybrany:
+>
+> - **ZFS obok drugiego dysku z FreeBSD na ZFS:** instalator formatuje partycję EFI **tamtego** dysku, a nowy dysk zostaje bez startowej i nie wstaje. Oba dyski mają partycję o etykiecie `efiboot0`, a `bsdinstall` bierze tę, która była pierwsza.
+> - **Partycja wymiany jest wpisana po nazwie dysku** (np. `/dev/nda0p3`). Gdy po dołożeniu, wyjęciu albo przełożeniu dysku tę nazwę dostanie inny dysk, system zacznie zapisywać wymianę na jego trzeciej partycji.
+> - **`./install.sh --install` kasuje dysk z pliku ustawień bez pytania.** Nie sprawdza, czy to ten sam dysk co przy zapisie, ani czy instalacja na nim już trwa albo jest skończona. Po awarii używaj tylko `--resume`.
+> - **Pendrive z instalatorem jest na liście dysków do wymazania,** choć ekran mówi, że jest pomijany.
+>
+> Do czasu poprawek: odłącz wszystkie inne dyski na czas instalacji, a dysk wybieraj w kreatorze. Jeśli system ma już drugi dysk albo go dostanie, zamień wpis wymiany w `/etc/fstab` na etykietę niepowtarzalną na tym komputerze (`gpart modify -i 3 -l wymiana-moj nda0`, potem `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`) albo usuń ten wiersz. Numer partycji sprawdź przez `gpart show -p`.
+
 ## Krok po kroku (od zera do działającego systemu)
 
 > **Gdzie fizycznie, skąd zdalnie.** Kroki **1–3b wykonujesz przy maszynie** (klawiatura + ekran targetu) — to kura-i-jajko: bez sieci i działającego `sshd` nie ma jak się połączyć. Od **kroku 4 (bootstrap) możesz już działać przez SSH** z innej maszyny — montowanie tmpfs na `/usr/local` i `/tmp` nie rusza działającego `sshd` (klucze/config są w `/etc`), więc sesja nie pada. Jeśli nie chcesz zdalnie — pomiń §3b i zrób wszystko na targecie; też zadziała.
