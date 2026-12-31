@@ -12,6 +12,7 @@ export _FREEBSD_INSTALLER=1 SCRIPT_DIR LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SC
 export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/tmp/session.conf" CHECKPOINT_DIR="${T}/tmp/cp" MOUNTPOINT="${T}/mnt" TMPDIR="${T}/tmp"
 export DRY_RUN=0 NON_INTERACTIVE=1 GUM_BACKEND=0
 unset ZFS_POOL_NAME HOSTNAME
+export INSTALLER_PID_FILE="${T}/installer.pid"
 mkdir -p "${T}/tmp"
 for _m in constants logging utils dialog config resume hardware bsdinstall chroot; do source "${LIB_DIR}/${_m}.sh"; done
 source "${TUI_DIR}/progress.sh"
@@ -197,7 +198,7 @@ assert_eq "nothing: imported and mounted" "zpool import,zfs mount" "$(_mount zfs
 # _fresh <pools> — without --resume nobody has looked yet which pool it is
 _fresh() {
     ( _reset; echo "$1" | grep . > "${D}/pools" || true
-      FS_PROFILE=zfs ZFS_POOL_NAME=zroot TARGET_DISK=da0 _KEEP_DISK=0 RESUME_POOL_ID=""; IMPORTED="${2:-}"
+      FS_PROFILE=zfs ZFS_POOL_NAME=zroot TARGET_DISK="${NVME:+nda0}"; TARGET_DISK="${TARGET_DISK:-da0}" _KEEP_DISK=0 RESUME_POOL_ID=""; IMPORTED="${2:-}"
       zpool() { case "$*" in "import") while read -r id name dev; do printf '   pool: %s\n     id: %s\n  state: ONLINE\n config:\n\n\t%s  ONLINE\n\t  %s  ONLINE\n' "${name}" "${id}" "${name}" "${dev}"; done < "${D}/pools" ;;
           import*) echo "imports ${*: -1}" >> "${T}/calls" ;; "list -v"*) printf 'zroot\t12G\n\t/dev/%s\t12G\n' "${IMPORTED}" ;; list*) [[ -n "${IMPORTED}" ]] ;; *) echo "-" ;; esac; }
       zfs() { :; }; _resolve_part_by_type() { :; }; mount() { :; }; bsdinstall_mount_target >> "${T}/calls" 2>&1 ) || true
@@ -207,6 +208,10 @@ assert_eq "a new installation takes the pool on its own disk, not the first of t
 assert_eq "…and when there is none on it, no other" "There is no pool zroot on da0" "$(_fresh '111 zroot ada1p3')"
 assert_eq "…encrypted, on a label, in a mirror" "imports 222 imports 222" "$(_fresh $'111 zroot ada1p3\n222 zroot da0p3.eli') $(_fresh $'111 zroot ada1p3\n222 zroot diskid/DISK-S4p3')"
 assert_eq "one that is imported already, from another disk" "Another pool" "$(_fresh '' ada1p3)"
+# An installation that works must not end because of a name nobody can resolve
+assert_eq "…on a label that leads nowhere, when it is the only one" "imports 111" "$(_fresh '111 zroot gptid/0c5f')"
+assert_eq "…and when it is not" "There is no pool zroot on da0" "$(_fresh $'111 zroot gptid/0c5f\n222 zroot ada1p3')"
+assert_eq "…one disk, two drivers" "imports 111" "$(NVME=1 _fresh '111 zroot nvd0p3')"
 assert_eq "the same pool is imported already" "zfs mount" "$(_mount zfs 222 -)"
 assert_eq "another pool with this name is imported: stops" "Another pool" "$(_mount zfs 999 -)"
 assert_eq "…and does not count as ours, or it would be exported on the way out" "ours=0" "$(cat "${T}/ours")"
@@ -231,6 +236,11 @@ assert_eq "still mounted, and the settings do not name the filesystem: what is m
 assert_eq "a checkpoint that is a link does not count" "no" "$(mkdir -p "${T}/l/var/db/freebsd-installer/checkpoints"; echo x > "${T}/l/var/db/freebsd-installer/freebsd-installer.conf"; ln -s /etc/passwd "${T}/l/var/db/freebsd-installer/checkpoints/bsdinstall"; has_progress "${T}/l" && echo yes || echo no)"
 assert_eq "still mounted, the second UFS of the disk: that one" "da3p5" "$( ( _there /dev/da3p5; resume_interrupted >/dev/null 2>&1; echo "${RESUME_ROOT_PART}" ) )"
 assert_eq "still mounted, because the installation is still running: hands off" "yes" "$([[ "$( _there /dev/da3p2; RUNNING=1 _resume )" == *"still running"*"pkg (4711)"* ]] && echo yes || echo no)"
+# Waiting at a question it has nothing open there
+assert_eq "still running, and just waiting for an answer: hands off" "yes" "$( _there /dev/da3p2; sleep 30 & _pid=$!; echo "${_pid}" > "${T}/pid"; INSTALLER_PID_FILE="${T}/pid"; ps() { echo "bash ./install.sh --install"; }
+    [[ "$(_resume)" == *"still running"*"install.sh (${_pid})"* ]] && echo yes || echo no; kill "${_pid}")"
+assert_eq "a number that is ours, somebody else's by now, or nobody's" "keep=1 keep=1 keep=1" "$( _there /dev/da3p2; INSTALLER_PID_FILE="${T}/pid"; ps() { echo "bash install.sh --resume"; }; echo $$ > "${T}/pid"; _resume | cut -d' ' -f1 | tr '\n' ' '
+    ps() { echo "vim notes"; }; echo "${PPID}" > "${T}/pid"; _resume | cut -d' ' -f1 | tr '\n' ' '; echo 999999999 > "${T}/pid"; _resume | cut -d' ' -f1)"
 assert_eq "the same files, but nothing is mounted there: not a system" "No interrupted installation" "$(_resume | cut -c1-27)"
 _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; printf "TARGET_DISK='da7'\n" > "${CONFIG_FILE}"; chmod 600 "${CONFIG_FILE}"
 assert_eq "stopped before the first mount: nothing says for certain which disk that was" "No interrupted installation" "$(_resume | cut -c1-27)"
@@ -365,26 +375,42 @@ _used() {
 }
 assert_eq "not started: nothing to keep" "a=1 nothing" "$(_used)"
 assert_eq "started: what was set up in it is kept, for root only" "started a=1 a=2 net -rw-------" "$(_used other)"
+# _no_aside <what is wrong> — what happens to the settings when there is no way to keep them
+_no_aside() {
+    ( FS_PROFILE=ufs; mount() { :; }; echo seed > "${T}/mnt/entropy"; echo 'a=1' > "${T}/mnt/etc/rc.conf"; save_state; mkdir -p "${T}/mnt/root"; rm -f "${T}/mnt/root/"*
+      echo 'a=2' > "${T}/mnt/etc/rc.conf"; echo other > "${T}/mnt/entropy"; _KEEP_DISK=1
+      case "$1" in full) _pack_settings() { return 1; }; try() { shift; "$@" || true; } ;; damaged) for f in "${_kept}"/state-*.tar; do echo x >> "${f}"; done ;; esac
+      restore_state ) >/dev/null 2>&1 || echo -n "stops "
+    echo "$(cat "${T}/mnt/etc/rc.conf") $(compgen -G "${T}/mnt/root/before-resume-*" | wc -l | tr -d ' ')"
+}
+assert_eq "they cannot be kept, and somebody has chosen to continue: not over them" "stops a=2 0" "$(_no_aside full)"
+assert_eq "there is nothing to go back to: nothing is put aside either" "a=2 0" "$(_no_aside damaged)"
+( FS_PROFILE=ufs; mount() { :; }; save_state ) >/dev/null 2>&1
+_reset; _ufs da0p2 da0 "${STARTED} finalize"; echo new > "${D}/da0p2/entropy"; echo "1 2" > "${D}/da0p2/var/db/freebsd-installer/boot-seed"
+assert_eq "every phase is done: nothing will go back, so nobody is told it will" "0" "$( ( resume_interrupted >/dev/null 2>&1; echo "${RESUME_WAS_STARTED}" ) )"
+_reset; ( FS_PROFILE=ufs; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/usr/local/etc" "${T}/mnt/boot"; mount() { :; }; TARGET_DISK=da0; save_progress_on_target ) >/dev/null 2>&1
 assert_eq "and the question says so before anybody answers" "2" "$(sed -n '/^        resume)$/,/^            ;;$/p' "${SCRIPT_DIR}/install.sh" | grep -c 'RESUME_WAS_STARTED\|before-resume')"
 _reset; _ufs da0p2 da0 "${STARTED}"; echo new > "${D}/da0p2/entropy"; echo "1 2" > "${D}/da0p2/var/db/freebsd-installer/boot-seed"
 assert_eq "found out during the look at the disk" "1" "$( ( resume_interrupted >/dev/null 2>&1; echo "${RESUME_WAS_STARTED}" ) )"
 
 echo "=== Stopped by somebody, not by a power cut ==="
-# _stopped <how it ended: clean, killed, started, restoring> — what is left of a repair made in between
+# _stopped <how it ended: clean, killed, started, early> — what is left of a repair made in between
 _stopped() {
     ( _reset; FS_PROFILE=ufs; mount() { :; }; umount() { :; }; mkdir -p "${T}/mnt/etc" "${T}/mnt/var/db/pkg" "${T}/mnt/root"; echo seed > "${T}/mnt/entropy"
       echo base > "${T}/mnt/var/db/pkg/local.sqlite"; echo a=1 > "${T}/mnt/etc/rc.conf"; TARGET_DISK=da0; touch "${T}/cp" 2>/dev/null; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; save_progress_on_target
       echo "base kde" > "${T}/mnt/var/db/pkg/local.sqlite"
-      case "$1" in restoring) _RESTORING=1 ;; esac
-      if [[ "$1" != killed ]]; then note_clean_stop; fi; _RESTORING=0
+      # early: this run was cut off, and the next one is stopped before it has gone back
+      case "$1" in killed) ;; early) _WHOLE=0; note_clean_stop ;; *) note_clean_stop ;; esac
       echo a=2 > "${T}/mnt/etc/rc.conf"; echo proxy > "${T}/mnt/etc/hosts"; if [[ "$1" == started ]]; then echo other > "${T}/mnt/entropy"; fi
-      _KEEP_DISK=1; restore_state; ) >/dev/null 2>&1
+      _KEEP_DISK=1; restore_state; save_progress_on_target ) >/dev/null 2>&1
     echo "$(cat "${T}/mnt/etc/rc.conf") $(cat "${T}/mnt/etc/hosts" 2>/dev/null || echo -) $(cat "${T}/mnt/var/db/pkg/local.sqlite")$([[ -e "${_kept}/stopped" ]] && echo " still marked")"
 }
 assert_eq "everything was on the disk: a repair made by hand stays, and so do the packages" "a=2 proxy base kde" "$(_stopped clean)"
 assert_eq "killed or cut off: back to the last finished phase" "a=1 - base" "$(_stopped killed)"
 assert_eq "stopped, and then started: it may have been cut off in between" "a=1 - base" "$(_stopped started)"
-assert_eq "stopped while going back: that has to be done again" "a=1 - base" "$(_stopped restoring)"
+assert_eq "cut off, and --resume stopped before it had gone back: that is still to be done" "a=1 - base" "$(_stopped early)"
+assert_eq "whole only once this run has written the state itself" "0 1" "$( ( _reset; FS_PROFILE=ufs; mount() { :; }; mkdir -p "${T}/mnt/etc"; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; a="${_WHOLE}"; save_progress_on_target >/dev/null 2>&1; echo "${a} ${_WHOLE}" ) )"
+assert_eq "the note is gone as soon as the phases go on" "no" "$( ( _reset; FS_PROFILE=ufs; mount() { :; }; mkdir -p "${T}/mnt/etc" "${_kept}/checkpoints"; CHECKPOINT_DIR="${_kept}/checkpoints"; touch "${_kept}/stopped"; save_progress_on_target >/dev/null 2>&1; [[ -e "${_kept}/stopped" ]] && echo yes || echo no ) )"
 assert_eq "noted on the way out, before it is unmounted" "note_clean_stop chroot_teardown" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -oE 'note_clean_stop|chroot_teardown' | paste -sd' ' -)"
 
 echo "=== The settings on the disk are the only ones ==="

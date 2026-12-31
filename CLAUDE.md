@@ -241,8 +241,10 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   not do, the clock of the medium can be hours off). Its settings go back all the same, so they are packed into
   `/root/before-resume-<date>.tar` first, and the question says so.
 - **It goes back only after a power cut or a kill.** The exit trap writes everything to the disk and leaves `stopped`
-  (`note_clean_stop`); then a repair made by hand in the new system stays. Not while it is half way back (`_RESTORING`).
-- **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`.
+  (`note_clean_stop`); then a repair made by hand in the new system stays. Only a process that has written the state itself
+  may say so (`_WHOLE`): a `--resume` stopped before it went back would call the damage of the run before it whole.
+- **`--resume` next to an installation that still runs** (a lost SSH session does not end it) stops: `fstat -f`, and
+  `INSTALLER_PID_FILE` for one that waits at a question and has nothing open there.
 - **A pool is imported by its number, found on `TARGET_DISK`**, also without `--resume`: another disk can have a `zroot`.
 - **There is no link in our directory**; `has_progress` refuses one anywhere in it. Root would write through it.
 - **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing

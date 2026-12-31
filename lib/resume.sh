@@ -14,7 +14,7 @@ _RESUME_COPY=""           # private directory with the settings and checkpoints 
 _PROBE_DIR="" _PROBE_POOL=""   # what is mounted for a look right now
 RESUME_POOL_ID=""         # two disks can both have a pool called zroot
 RESUME_ROOT_PART=""       # and one disk two partitions with UFS
-_RESTORING=0              # half way back to the last finished phase
+_WHOLE=0                  # this process has written the state itself: what is on the target fits together
 RESUME_WAS_STARTED=0      # the system on the disk has been started since the installer stopped
 
 readonly _PROGRESS_CONFIG="freebsd-installer.conf"
@@ -39,6 +39,9 @@ save_progress_on_target() {
     fi
     checkpoint_migrate_to_target
     save_state
+    # Only now: whoever stops this run before, leaves what the one before it has left
+    if [[ -e "${dir}/stopped" ]]; then rm -f "${dir}/stopped"; make_it_last; fi
+    _WHOLE=1
 }
 
 # make_it_last — Wait until everything written to the new system is on the disk
@@ -85,14 +88,14 @@ save_state() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" name
     make_it_last
-    if _pack_settings "${dir}/new.tar" &&
-       name="state-$(_state_sum "${dir}/new.tar").tar" && mv -f "${dir}/new.tar" "${dir}/${name}"; then
-        _boot_seed "${MOUNTPOINT}" > "${dir}/boot-seed"
+    if _pack_settings "${dir}/new.tar" && _boot_seed "${MOUNTPOINT}" > "${dir}/new.seed" &&
+       name="state-$(_state_sum "${dir}/new.tar").tar" && mv -f "${dir}/new.tar" "${dir}/${name}" &&
+       mv -f "${dir}/new.seed" "${dir}/boot-seed"; then
         make_it_last
         find "${dir}" -name 'state-*.tar' ! -name "${name}" -exec rm -f {} +
     else
         # An older one would take back phases that are done
-        rm -f "${dir}/new.tar" "${dir}"/state-*.tar
+        rm -f "${dir}/new.tar" "${dir}/new.seed" "${dir}/boot-seed" "${dir}"/state-*.tar
         ewarn "The state after this phase could not be kept (is the disk full?). It matters only if the power goes now."
     fi
     make_it_last
@@ -123,21 +126,11 @@ restore_state() {
     # Every phase is done, and the system may have been in use since
     if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}" tar file lists
-    if [[ -f "${dir}/stopped" ]]; then
-        rm -f "${dir}/stopped"
-        if ! _was_started "${MOUNTPOINT}"; then
-            einfo "It was stopped, not cut off: settings and packages stay as they are"
-            return 0
-        fi
+    if [[ -f "${dir}/stopped" ]] && ! _was_started "${MOUNTPOINT}"; then
+        einfo "It was stopped, not cut off: settings and packages stay as they are"
+        return 0
     fi
     if ! compgen -G "${dir}/state-*.tar" >/dev/null; then return 0; fi
-    # Somebody has used it: what they have set up is not ours to throw away
-    if _was_started "${MOUNTPOINT}"; then
-        local aside; aside="/root/before-resume-$(date '+%Y%m%d-%H%M%S').tar"
-        mkdir -p "${MOUNTPOINT}/root"
-        try "Keeping the settings of the started system in ${aside}" _pack_settings "${MOUNTPOINT}${aside}"
-        ewarn "This system has been started since the installation stopped. Its settings go back to where it stopped, those of today are in ${aside} there."
-    fi
     # What is in it is listed before anything is deleted for not being in it
     lists=$(mktemp -d "${_RESUME_COPY:-${TMPDIR:-/tmp}}/lists.XXXXXX")
     if ! tar=$(_state_file) || ! tar -tf "${tar}" > "${lists}/then"; then
@@ -145,7 +138,16 @@ restore_state() {
         ewarn "The copy of the state after the last finished phase is damaged. Going on with what is there."
         return 0
     fi
-    _RESTORING=1
+    # Somebody has used it: what they have set up is not ours to throw away
+    if _was_started "${MOUNTPOINT}"; then
+        local aside; aside="/root/before-resume-$(date '+%Y%m%d-%H%M%S').tar"
+        mkdir -p "${MOUNTPOINT}/root"
+        try "Keeping the settings of the started system in ${aside}" _pack_settings "${MOUNTPOINT}${aside}"
+        if [[ ! -s "${MOUNTPOINT}${aside}" ]]; then
+            die "The settings of the started system could not be kept, so they are left as they are. Make room on it and run --resume again."
+        fi
+        ewarn "This system has been started since the installation stopped. Its settings go back to where it stopped, those of today are in ${aside} there."
+    fi
     # What the phase that was cut off has added. A file of settings that is there stays as
     # it is when its package is installed again, also when it is empty.
     # Only what is in there by itself: not through a link, and no line that a name with a
@@ -166,7 +168,6 @@ restore_state() {
     # there was no database yet, none is what there has to be.
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
-    _RESTORING=0
 }
 
 # note_clean_stop — For the exit trap: ended by somebody or by an error, and everything is on
@@ -174,7 +175,7 @@ restore_state() {
 # before --resume would be lost.
 note_clean_stop() {
     local dir="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}"
-    if [[ "${DRY_RUN:-0}" == "1" || "${_RESTORING}" == "1" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || "${_WHOLE}" != "1" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
     make_it_last
     : > "${dir}/stopped"
     make_it_last
@@ -333,16 +334,39 @@ _mounted_ufs() {
     done
 }
 
+# _other_installer — "install.sh (4711)": waiting at a question it has nothing open there
+_other_installer() {
+    local pid=""
+    if [[ -s "${INSTALLER_PID_FILE}" ]]; then pid=$(<"${INSTALLER_PID_FILE}"); fi
+    if [[ "${pid}" =~ ^[0-9]+$ && "${pid}" != "$$" ]] && kill -0 "${pid}" 2>/dev/null &&
+       [[ "$(ps -o command= -p "${pid}" 2>/dev/null)" == *install.sh* ]]; then
+        echo "install.sh (${pid}) "
+    fi
+}
+
 # _used_by <mount point> — "pkg (4711)": programs that have something open there
 _used_by() { fstat -f "$1" 2>/dev/null | awk 'NR > 1 && !seen[$3]++ { print $2 " (" $3 ")" }' | paste -sd, - || true; }
 
+# _same_disk <disk> <disk> — An NVMe disk is nvd0 to one driver and nda0 to the other
+_same_disk() { [[ "${1/#nvd/nda}" == "${2/#nvd/nda}" ]]; }
+
 # _id_of_pool_on <disk> <name> — The number of the pool of this name on this disk
+#
+# The only one there is counts as well when nobody can tell what disk its label leads to:
+# an installation that works must not end because of that.
 _id_of_pool_on() {
-    local id leaf
+    local id leaf disk known=0 pools
+    pools=$(zpool import 2>/dev/null | awk -v want="$2" '$1 == "pool:" { n = $2; inside = 0 } $1 == "id:" { id = $2 }
+        $1 == "config:" { inside = 1; next } inside && NF > 1 && n == want && $1 != n { print id, $1 }') || pools=""
+    if [[ -z "${pools}" ]]; then return 1; fi
     while read -r id leaf; do
-        if [[ "$(_disk_of "${leaf}")" == "$1" ]]; then echo "${id}"; return 0; fi
-    done <<< "$(zpool import 2>/dev/null | awk -v want="$2" '$1 == "pool:" { n = $2; inside = 0 } $1 == "id:" { id = $2 }
-        $1 == "config:" { inside = 1; next } inside && NF > 1 && n == want && $1 != n { print id, $1 }' || true)"
+        disk=$(_disk_of "${leaf}")
+        if [[ -n "${disk}" ]]; then known=1; fi
+        if _same_disk "${disk}" "$1"; then echo "${id}"; return 0; fi
+    done <<< "${pools}"
+    if [[ ${known} -eq 0 && "$(cut -d' ' -f1 <<< "${pools}" | sort -u | wc -l | tr -d ' ')" == "1" ]]; then
+        echo "${pools%% *}"; return 0
+    fi
     return 1
 }
 
@@ -357,7 +381,7 @@ find_interrupted() {
     source=$(_source_of "${MOUNTPOINT}")
     if [[ -n "${source}" ]] && has_progress "${MOUNTPOINT}"; then
         # A lost connection does not always end it, and two of them ruin the system
-        local users; users=$(_used_by "${MOUNTPOINT}")
+        local users; users="$(_other_installer)$(_used_by "${MOUNTPOINT}")"
         if [[ -n "${users}" ]]; then
             die "The installation at ${MOUNTPOINT} is still running, or something else is using it: ${users}. Wait for it, or end it, and run --resume again. Nothing was changed."
         fi
@@ -395,7 +419,8 @@ _choose_found() {
 # _look_closer <root of a system> — The one that was chosen, while it can be read
 _look_closer() {
     _keep_copy "$1" || return 1
-    if _was_started "$1"; then RESUME_WAS_STARTED=1; fi
+    # After the last phase nothing goes back any more
+    if _was_started "$1" && [[ ! -f "$1${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then RESUME_WAS_STARTED=1; fi
 }
 
 # resume_interrupted — Everything --resume needs before the phases go on. Dies with the

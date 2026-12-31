@@ -55,6 +55,9 @@ screen_progress() {
         die "Invalid configuration — aborting before any destructive operation"
     fi
 
+    # For a --resume next to this one. Without it only the open files give this one away.
+    if [[ "${DRY_RUN:-0}" != "1" ]]; then echo "$$" 2>/dev/null > "${INSTALLER_PID_FILE}" || true; fi
+
     # Phases that are "done" are skipped, so nobody else may say which
     if [[ -e "${CHECKPOINT_DIR}" || -L "${CHECKPOINT_DIR}" ]] && ! is_own_dir "${CHECKPOINT_DIR}"; then
         ewarn "${CHECKPOINT_DIR} was not made by this installer, it is not used"

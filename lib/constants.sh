@@ -11,6 +11,7 @@ readonly INSTALLER_NAME="FreeBSD TUI Installer"
 : "${CHROOT_INSTALLER_DIR:=/tmp/freebsd-installer}"
 : "${LOG_FILE:=/tmp/freebsd-installer.log}"
 : "${CHECKPOINT_DIR:=/tmp/freebsd-installer-checkpoints}"
+: "${INSTALLER_PID_FILE:=/var/run/freebsd-installer.pid}"      # of the medium: only root writes there
 # On the new system, until the installation is finished. Not under its /tmp: that is a
 # dataset of its own with ZFS, and may be emptied at a start.
 : "${RESUME_DIR_ON_TARGET:=/var/db/freebsd-installer}"

@@ -35,6 +35,7 @@ chmod +x "${T}/bin/"*
 export PATH="${T}/bin:${PATH}" TMPDIR="${T}/tmp"
 export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/config.conf" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt"
 export GUM_BACKEND=0
+export INSTALLER_PID_FILE="${T}/installer.pid"
 unset ZFS_POOL_NAME BSDINSTALL_SCRIPT
 
 # _run <install.sh arguments> — the installer as it is; prints what it did to the disks

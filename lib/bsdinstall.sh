@@ -369,7 +369,8 @@ bsdinstall_mount_target() {
             if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${RESUME_POOL_ID}" ]]; then
                 die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
-            if [[ -z "${RESUME_POOL_ID}" && "$(_disk_of_pool "${pool}")" != "${TARGET_DISK#/dev/}" ]]; then
+            local on; on=$(_disk_of_pool "${pool}")
+            if [[ -z "${RESUME_POOL_ID}" && -n "${on}" ]] && ! _same_disk "${on}" "${TARGET_DISK#/dev/}"; then
                 die "Another pool called ${pool} is imported, not the one on ${TARGET_DISK}. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
             _TARGET_MOUNTED=1

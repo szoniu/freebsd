@@ -86,10 +86,12 @@ cleanup() {
     release_probe || true
     remove_resume_copy || true
     remove_dry_run_dir || true
+    if [[ "$(cat "${INSTALLER_PID_FILE}" 2>/dev/null)" == "$$" ]]; then rm -f "${INSTALLER_PID_FILE}"; fi
     # Only what this process has mounted: a second ./install.sh, even --help, would
     # otherwise take the pool away from an installation that is still running.
     if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
-        ( note_clean_stop ) 2>/dev/null || true
+        # No menu on the way out, whatever goes wrong
+        ( NON_INTERACTIVE=1; note_clean_stop ) 2>/dev/null || true
         chroot_teardown 2>/dev/null || true
     fi
     if [[ ${rc} -ne 0 ]]; then
