@@ -296,7 +296,7 @@ _disk_of_pool() {
 closed_containers() {
     local p
     for p in $(_parts_of_type freebsd-zfs) $(_parts_of_type freebsd-ufs); do
-        if [[ ! -e "/dev/${p}.eli" ]] && geli dump "/dev/${p}" >/dev/null 2>&1; then echo "${p}"; fi
+        if [[ ! -e "${ELI_DIR}/${p}.eli" ]] && geli dump "/dev/${p}" >/dev/null 2>&1; then echo "${p}"; fi
     done
 }
 
@@ -333,7 +333,7 @@ is_own_dir() {
 _mounted_ufs() {
     local part
     for part in $(_parts_of_type freebsd-ufs); do
-        mount -p | awk -v p="/dev/${part}" '$1 == p && $2 != "/" { print substr(p, 6) " at " $2 }' || true
+        mount -p | awk -v p="/dev/${part}" '($1 == p || $1 == p ".eli") && $2 != "/" { print substr($1, 6) " at " $2 }' || true
     done
 }
 
@@ -392,7 +392,7 @@ find_interrupted() {
         release_probe
     done <<< "$(_pools_to_look_into)"
     for part in $(_parts_of_type freebsd-ufs); do
-        if [[ -e "/dev/${part}.eli" ]]; then part="${part}.eli"; fi
+        if [[ -e "${ELI_DIR}/${part}.eli" ]]; then part="${part}.eli"; fi
         if _probe_ufs "${part}" && has_progress "${_PROBE_DIR}"; then _found ufs "${part}" "$(_disk_of "${part}")"; fi
         release_probe
     done

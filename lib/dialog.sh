@@ -394,7 +394,7 @@ dialog_passwordbox() {
         elif [[ ${_gum_rc} -ne 0 ]]; then
             return ${_gum_rc}
         fi
-        echo "${result}"
+        printf '%s\n' "${result}"      # it may be -n
         return 0
     elif [[ "${DIALOG_CMD}" == "dialog" ]]; then
         result=$("${DIALOG_CMD}" --backtitle "${INSTALLER_NAME} v${INSTALLER_VERSION}" \
@@ -409,7 +409,7 @@ dialog_passwordbox() {
             "${DIALOG_HEIGHT}" "${DIALOG_WIDTH}" \
             3>&1 1>&2 2>&3) || return $?
     fi
-    echo "${result}"
+    printf '%s\n' "${result}"      # it may be -n
 }
 
 # dialog_menu — Display a menu. Prints selected tag to stdout.
