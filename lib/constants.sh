@@ -184,7 +184,5 @@ readonly -a CONFIG_VARS=(
     BATTERY_DETECTED        # 0|N  ACPI battery count (hw.acpi.battery.units) — gates the laptop phase
     # --- extras / community ---
     EXTRA_PACKAGES          # space-separated additional pkg
-    ENABLE_NOCTALIA         # yes|no  (Noctalia Wayland shell)
-    NOCTALIA_COMPOSITOR     # niri|sway|hyprland
     ENABLE_GAMING           # yes|no  (Steam/wine/gamescope where available)
 )

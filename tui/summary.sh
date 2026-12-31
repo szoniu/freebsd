@@ -106,7 +106,6 @@ screen_summary() {
     fi
     [[ -n "${DESKTOP_EXTRAS:-}" ]] && summary+="DE apps:      ${DESKTOP_EXTRAS}\n"
     [[ "${ENABLE_HYPRLAND:-no}" == "yes" ]] && summary+="Hyprland:     ecosystem enabled\n"
-    [[ "${ENABLE_NOCTALIA:-no}" == "yes" ]] && summary+="Noctalia:     ${NOCTALIA_COMPOSITOR:-hyprland} compositor\n"
     [[ "${ENABLE_GAMING:-no}" == "yes" ]] && summary+="Gaming:       Steam / wine / gamescope\n"
     [[ -n "${EXTRA_PACKAGES:-}" ]] && summary+="Extra pkgs:   ${EXTRA_PACKAGES}\n"
     # Always shown: unlike the extras above, the branch is never "off" — every

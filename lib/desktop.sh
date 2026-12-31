@@ -429,53 +429,6 @@ install_extras() {
         einfo "No extra packages selected"
     fi
 
-    # --- Noctalia Wayland shell -----------------------------------------------
-    # Pulls in the chosen compositor (niri/sway/hyprland) plus a best-effort
-    # noctalia/quickshell from pkg. Compositor value is matched case-insensitively
-    # (the TUI may emit "Hyprland"); fall back to niri (reliable binary pkg).
-    if [[ "${ENABLE_NOCTALIA:-no}" == "yes" ]]; then
-        local compositor="${NOCTALIA_COMPOSITOR:-niri}"
-        compositor="$(printf '%s' "${compositor}" | tr '[:upper:]' '[:lower:]')"
-
-        local comp_pkg=""
-        case "${compositor}" in
-            niri)     comp_pkg="x11-wm/niri" ;;
-            sway)     comp_pkg="x11-wm/sway" ;;
-            hyprland) comp_pkg="x11-wm/hyprland" ;;
-            *)
-                ewarn "Unknown Noctalia compositor '${compositor}', defaulting to niri"
-                comp_pkg="x11-wm/niri"
-                ;;
-        esac
-
-        einfo "Installing Noctalia compositor: ${comp_pkg}"
-        # seatd is the seat backend for any standalone Wayland compositor; make
-        # sure it's present + enabled + the user is in the group, in case the
-        # main desktop wasn't a Wayland one (e.g. KDE + Noctalia on the side).
-        try "Installing Wayland seat backend (seatd dbus wayland)" \
-            chroot_pkg seatd dbus wayland
-        try "Enabling seatd" \
-            chroot_sh "sysrc seatd_enable=YES"
-        if [[ -n "${USERNAME:-}" ]]; then
-            try "Granting ${USERNAME} seat access (group video)" \
-                chroot_sh "sysrc seatd_group=video; pw groupmod video -m ${USERNAME}"
-        fi
-
-        # Compositor binary pkg may be missing (esp. hyprland) — best-effort.
-        if ! chroot_pkg ${comp_pkg}; then
-            ewarn "Compositor pkg '${comp_pkg}' unavailable — build it from ports on the target"
-        fi
-
-        # noctalia-shell / quickshell are community/ports-tier — may not be in
-        # the binary pkg repo yet. Warn instead of aborting if absent.
-        if ! chroot_pkg noctalia-shell; then
-            ewarn "noctalia-shell not in pkg — install from the Noctalia ports/repo on the target"
-        fi
-        if ! chroot_pkg quickshell; then
-            ewarn "quickshell not in pkg — Noctalia needs it; build from ports on the target"
-        fi
-    fi
-
     # --- gaming ---------------------------------------------------------------
     # FreeBSD gaming support is LIMITED. `wine` is a NATIVE FreeBSD build (no
     # Linux ABI needed); Steam is the Linux binary via `linux-steam-utils`, which

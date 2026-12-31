@@ -81,7 +81,7 @@ lib/                    — Library modules (SOURCED, never executed)
 ├── gpu.sh              — gpu_install: drm-kmod + AMD Phoenix firmware flavors + kld_list +
 │                         video group (OUTER process, via chroot_*)
 ├── desktop.sh          — desktop_install: X11/Wayland prereqs, DE pkg, display manager,
-│                         seatd/dbus, seatd_group=video; install_extras (Noctalia, gaming)
+│                         seatd/dbus, seatd_group=video; install_extras (gaming)
 ├── system.sh           — system_finalize: cap_mkdb re-assert, bectl baseline, efibootmgr
 │                         re-pin, POST-INSTALL notes, pkg cache reclaim (the "finalize" phase)
 ├── umpc.sh             — device_quirks_apply: dispatch on DEVICE_PROFILE (generic /
@@ -112,7 +112,7 @@ tui/                    — TUI screens (screen_*; each returns TUI_NEXT/BACK/AB
 │                         follows DESKTOP_TYPE (none → quarterly, any DE → latest)
 ├── user_config.sh      — screen_user_config: root pw, user, groups (wheel,operator,video),
 │                         doas/sudo
-├── extra_packages.sh   — screen_extra_packages: extra pkg + Noctalia Wayland shell + gaming
+├── extra_packages.sh   — screen_extra_packages: extra pkg + gaming
 ├── preset_save.sh      — screen_preset_save: optional export (hw values stripped)
 ├── summary.sh          — screen_summary: validate_config + full summary + typed YES + countdown
 └── progress.sh         — screen_progress: within-session resume + checkpointed phases (live output)
@@ -178,7 +178,6 @@ list + inline value docs). Highlights vs the Linux siblings:
 | `BATTERY_DETECTED` | 0 / N | ACPI battery count (`hw.acpi.battery.units`) — gates the `laptop` phase |
 | `DESKTOP_TYPE` | none/kde/gnome/xfce/mate/cinnamon/lxqt/sway/niri/hyprland/mango | mango = dwl-based Wayland tiling (tty+seatd) |
 | `DISPLAY_MANAGER` | sddm/gdm/lightdm/none | derived from DESKTOP_TYPE |
-| `ENABLE_NOCTALIA` / `NOCTALIA_COMPOSITOR` | yes/no / niri/sway/hyprland | Wayland shell |
 | `ENABLE_GAMING` | yes/no | Steam/wine/gamescope where available |
 
 ### bsdinstall script generation (`lib/bsdinstall.sh`)
@@ -296,6 +295,9 @@ exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **Preset skip stops at `screen_user_config`** when anything in `ACCOUNT_VARS` (`lib/constants.sh`) is empty, then goes
   to the summary. `validate_config` requires the same list. Going back from that screen ends the skip.
 - **Back never lands on `screen_preset_save`** (`run_wizard`): "No" there returned to the summary and its errors.
+- **Noctalia is not in this installer** (decided 31.12.2026: version 5 is another program, version 4 needs a quickshell of
+  its own). An option this version does not know, from an old preset or config, is skipped: a warning, and a window from
+  `say_dropped_options` when somebody is there.
 - **gum splits `--selected` on commas** — escape them as `\,`.
 - **gum is unpacked into a new `mktemp -d` directory in every run** and deleted by `remove_bundled_gum` in the exit trap.
   Never a fixed path under `/tmp`: root would run what another user put there. The shell function `gum()` calls it,

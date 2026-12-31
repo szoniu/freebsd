@@ -206,8 +206,7 @@ Defekty niżej:
    gałęzi pkg. Dodać `_pkg_names` z pustymi wpisami + komunikat o natywnych odpowiednikach.
 9. MINOR: node nigdy nieinstalowany na FreeBSD (dodać node24+npm-node24 do install_distro_tools);
    atuin — upgrade-path przez curl-installer bez artefaktów freebsd (gate na Linux); waypaper —
-   pipx bez PyGObject/GTK (dodać py3XX-gobject3 gtk3); noctalia — `_ensure_quickshell` nie zna
-   freebsd mimo że x11/quickshell JEST w portach; pikabar — Linux-only (zig-binarki z .deb),
+   pipx bez PyGObject/GTK (dodać py3XX-gobject3 gtk3); pikabar — Linux-only (zig-binarki z .deb),
    gate'ować; `make -j$(nproc)` → `sysctl -n hw.ncpu` + gmake; gnome-keyring/libsecret w kroku
    „dodatkowe pakiety" (gałąź pkg); status: pomijać wiersz Distrobox, dodać pkg/freebsd-update.
 
