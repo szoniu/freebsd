@@ -315,6 +315,25 @@ touch "${_kept}/checkpoints/finalize"; echo later > "${T}/mnt/etc/rc.conf"; ( FS
 assert_eq "a system that is finished is not taken back" "later" "$(cat "${T}/mnt/etc/rc.conf")"
 assert_eq "restored before the state is saved again" "restore_state save_progress_on_target" "$(declare -f _phase_mount_target | grep -oE 'restore_state|save_progress_on_target' | paste -sd' ' -)"
 
+echo "=== \"Go on where it stopped?\" in the same session ==="
+# _again <answer: 0 yes, 1 no, 128 Esc> — what is left of the progress, and whether the phases start
+_again() {
+    ( _reset; mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"; source "${SCRIPT_DIR}/tui/progress.sh"; _KEEP_DISK=0 answer="$1"
+      validate_config() { :; }; dialog_yesno() { return "${answer}"; }; _run_phase() { if [[ "$1" == bsdinstall ]]; then echo -n "$([[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo skip || echo wipe) "; fi; }
+      screen_progress 2>/dev/null ) || echo -n "stops "
+    [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]] && echo kept || echo gone
+}
+assert_eq "yes, no" "skip kept wipe gone" "$(_again 0) $(_again 1)"
+assert_eq "Esc is not a no: that would wipe the disk" "stops kept" "$(_again 128)"
+# _plain <key> — the plain question, for a terminal that gum cannot cope with
+_plain() {
+    ( DIALOG_CMD=gum; gum() { return 1; }; _gum_drain_tty() { :; }; _gum_backtitle() { :; }; _gum_style_box() { :; }; stty() { :; }; _gum_time_ms() { echo 0; }
+      n=0; key="$1"; read() { n=$(( n + 1 )); if [[ ${n} -gt 1 ]]; then echo again; exit; fi; _key="${key}"; }
+      eval "$(declare -f dialog_yesno | sed 's|/dev/tty|/dev/null|g')"      # there may be no terminal here
+      dialog_yesno T x 2>/dev/null; echo $? ) | tail -1
+}
+assert_eq "the plain question: yes, no, Esc; for Enter alone it asks again" "0 1 128 again" "$(_plain y) $(_plain n) $(_plain $'\e') $(_plain "")"
+
 echo "=== A dry run is not progress ==="
 _dry=$(cd "${T}" && TMPDIR="${T}/tmp" CHECKPOINT_DIR="${T}/real-progress" bash -c 'dir="$1"; shift
     eval "$(sed "/^main \"\$@\"/d; s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"${dir}\"|" "${dir}/install.sh")"; trap - EXIT INT TERM ERR

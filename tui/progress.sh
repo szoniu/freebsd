@@ -67,13 +67,16 @@ screen_progress() {
         checkpoint_reached "${cp}" && completed=$(( completed + 1 )) || true
     done
     if (( completed > 0 )) && [[ "${_KEEP_DISK}" != "1" ]]; then
-        if dialog_yesno "Resume installation" \
-            "Found ${completed} completed phase(s) from a previous run.\n\nResume from where it left off? (Choosing No clears progress and starts over — the disk will be wiped again.)"; then
-            einfo "Resuming — ${completed} phase(s) already done"
-        else
-            rm -rf "${CHECKPOINT_DIR}" 2>/dev/null || true
-            einfo "Cleared checkpoints — starting over"
-        fi
+        local rc=0
+        dialog_yesno "Resume installation" \
+            "Found ${completed} completed phase(s) from a previous run.\n\nResume from where it left off? (Choosing No clears progress and starts over — the disk will be wiped again.)" || rc=$?
+        case "${rc}" in
+            0) einfo "Resuming — ${completed} phase(s) already done" ;;
+            1) rm -rf "${CHECKPOINT_DIR}" 2>/dev/null || true
+               einfo "Cleared checkpoints — starting over" ;;
+            # Esc says neither, and "no" wipes the disk
+            *) die "Neither resumed nor started over. Nothing was changed." ;;
+        esac
     fi
 
     # The target is mounted already, by a run that has died: the phases go on in it, so

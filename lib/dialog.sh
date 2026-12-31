@@ -283,11 +283,13 @@ dialog_yesno() {
             local _key=""
             while true; do
                 printf '  [Y]es / [N]o: ' >/dev/tty
-                read -rsn1 _key </dev/tty
+                read -rsn1 _key </dev/tty || { stty -echo </dev/tty 2>/dev/null || true; return 128; }
                 echo "" >/dev/tty
                 case "${_key}" in
                     [Yy]) stty -echo </dev/tty 2>/dev/null || true; return 0 ;;
-                    [Nn]|$'\e'|"") stty -echo </dev/tty 2>/dev/null || true; return 1 ;;
+                    [Nn]) stty -echo </dev/tty 2>/dev/null || true; return 1 ;;
+                    # As in the window. Enter alone is no answer: there "no" can mean wiping
+                    $'\e') stty -echo </dev/tty 2>/dev/null || true; return 128 ;;
                 esac
             done
         fi
