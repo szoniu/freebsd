@@ -61,7 +61,7 @@ _calls() { grep -E "$1" "${CALLS}" | paste -sd'|' -; }
 
 echo "=== The encrypted layout ==="
 assert_eq "the script goes on after our step" "done" "$(_script :)"
-assert_eq "partitions" "gpart destroy -F da0|gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m da0|gpart add -t freebsd-swap -s 2g -a 1m da0|gpart add -t freebsd-ufs -a 1m da0" "$(_calls '^gpart')"
+assert_eq "partitions" "gpart create -s gpt da0|gpart add -t efi -s 260M -a 1m da0|gpart add -t freebsd-swap -s 2g -a 1m da0|gpart add -t freebsd-ufs -a 1m da0" "$(_calls '^gpart')"
 assert_eq "encrypted before there is a file system, with the flag for the loader" "geli init -b -g -e AES-XTS -l 256 -s 4096 -B none -J FILE /dev/da0p3|geli attach -j FILE /dev/da0p3|newfs -U -j /dev/da0p3.eli" "$(_calls '^(geli|newfs) ')"
 assert_eq "with the passphrase that was typed" "passphrase: Tajne haslo|passphrase: Tajne haslo" "$(_calls '^passphrase')"
 assert_eq "the passphrase itself is not in the script" "0" "$(grep -c 'Tajne' "${T}/script")"
@@ -81,10 +81,7 @@ assert_eq "geli fails: nothing goes on, there is no file system without it" "sto
 
 assert_eq "no room for the partition: stops there" "stopped 0" "$(_script 'export GPART_FAILS=freebsd-ufs') $(_calls '^geli ' | grep -c .)"
 
-# try offers it once more: the table and the open container of the first time are there
-assert_eq "tried again: the leftovers of the first time go first" "geli detach -f /dev/da0p3.eli|gpart destroy -F da0|gpart create -s gpt da0" "$(mkdir -p "${T}/dev"; touch "${T}/dev/da0p3.eli" "${T}/dev/da1p3.eli"; _script 'ELI_DIR="${T}/dev"' >/dev/null; rm -f "${T:?}/dev/"*; _calls '^(geli detach|gpart (destroy|create))')"
-assert_eq "…also when the disk is written with /dev/" "geli detach -f /dev/da0p3.eli|gpart destroy -F da0|gpart create -s gpt da0" "$(touch "${T}/dev/da0p3.eli"; _script 'ELI_DIR="${T}/dev"; TARGET_DISK=/dev/da0' >/dev/null; rm -f "${T:?}/dev/"*; _calls '^(geli detach|gpart (destroy|create))')"
-assert_eq "the first time there is nothing to close" "0" "$(_script :  >/dev/null; _calls '^geli detach' | grep -c .)"
+assert_eq "the disk as gpart knows it, also when it is written with /dev/" "gpart create -s gpt da0" "$(_script 'TARGET_DISK=/dev/da0' >/dev/null; _calls '^gpart create')"
 
 echo "=== Not encrypted ==="
 assert_eq "as before, by bsdinstall itself" "done bsdinstall scriptedpart da0 GPT { 260M efi, 2g freebsd-swap, auto freebsd-ufs / }|bsdinstall mount" "$(_script 'GELI_ROOT=0') $(_calls '^bsdinstall')"

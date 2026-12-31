@@ -149,8 +149,8 @@ _emit_ufs_preamble() {
 # loader, fstab) goes on as it always does, with the encrypted names in the fstab.
 _emit_ufs_encryption() {
     local swap_token="$1"
-    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q UFS_ELI_DIR=%q\n' \
-        "${TARGET_DISK#/dev/}" "$(_boot_type)" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}" "${ELI_DIR}"
+    printf 'UFS_DISK=%q UFS_BOOT=%q UFS_ESP=%q UFS_SWAP=%q UFS_GELI=%q UFS_PASSFILE=%q\n' \
+        "${TARGET_DISK#/dev/}" "$(_boot_type)" "${ESP_SIZE_MIB}M" "${swap_token}" "${GELI_ROOT:-0}" "${_GELI_PASSFILE}"
     cat <<'STEP'
 bsdinstall() {
 	if [ "$1" != scriptedpart ]; then command bsdinstall "$@"; return; fi
@@ -170,11 +170,6 @@ ufs_part() {
 }
 ufs_encrypted_part() {
 	esp="" swap=""
-	# When it is tried again after an error, there is what the first time has made
-	for eli in "$UFS_ELI_DIR/$UFS_DISK"p*.eli; do
-		if [ -e "$eli" ]; then geli detach -f "/dev/${eli##*/}"; fi
-	done
-	gpart destroy -F "$UFS_DISK" 2>/dev/null || true
 	gpart create -s gpt "$UFS_DISK"
 	case "$UFS_BOOT" in
 	*BIOS*)
@@ -506,6 +501,13 @@ remove_bsdinstall_script() {
 }
 
 # bsdinstall_run — wipe + execute the scripted install.
+# _bsdinstall_on_a_free_disk — One try. When bsdinstall fails it leaves the new system mounted
+# and the encrypted partition open, and "Retry" would find the disk busy, every time.
+_bsdinstall_on_a_free_disk() {
+    bsdinstall_wipe_target
+    bsdinstall script "${BSDINSTALL_SCRIPT}"
+}
+
 bsdinstall_run() {
     _ask_geli_passphrase
     bsdinstall_generate_script      # written again below; what is wrong with it has to show before the disk is erased
@@ -520,8 +522,7 @@ bsdinstall_run() {
         cat "${BSDINSTALL_SCRIPT}" >&2 || true
         return 0
     fi
-    try "Running bsdinstall (base system + bootloader + users)" \
-        bsdinstall script "${BSDINSTALL_SCRIPT}"
+    try "Running bsdinstall (base system + bootloader + users)" _bsdinstall_on_a_free_disk
     # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
     # never run, and the file has the password hashes in it
     remove_bsdinstall_script

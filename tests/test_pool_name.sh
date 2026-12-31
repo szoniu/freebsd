@@ -79,9 +79,19 @@ assert_eq "imported under another name to look at it" "zroot; export -f look_12"
 
 echo "=== Nothing of another disk is taken away ==="
 assert_eq "a system on another disk is mounted at the mount point: stops, the disk is left as it is" "stops  0" "$(MOUNTED="/dev/ada1p3 ${MOUNTPOINT} ufs rw 1 1" _install '') $(grep -c 'gpart destroy\|umount' "${T}/calls")"
-assert_eq "…ours from before: unmounted" "zroot 1" "$(MOUNTED="/dev/da0p3 ${MOUNTPOINT} ufs rw 1 1" _install '') $(grep -c "umount -f ${MOUNTPOINT}\$" "${T}/calls")"
-assert_eq "swap: only on this disk" "swapoff /dev/da0p2 swapoff /dev/da0p4.eli" "$(SWAPS=$'/dev/ada1p2 1 0 1 0%\n/dev/da0p2 1 0 1 0%\n/dev/da0p4.eli 1 0 1 0%' _install '' >/dev/null; grep swapoff "${T}/calls" | paste -sd' ' -)"
+assert_eq "…ours from before: unmounted" "zroot yes" "$(MOUNTED="/dev/da0p3 ${MOUNTPOINT} ufs rw 1 1" _install '') $(grep -q "umount -f ${MOUNTPOINT}\$" "${T}/calls" && echo yes)"
+assert_eq "swap: only on this disk" "swapoff /dev/da0p2 swapoff /dev/da0p4.eli" "$(SWAPS=$'/dev/ada1p2 1 0 1 0%\n/dev/da0p2 1 0 1 0%\n/dev/da0p4.eli 1 0 1 0%' _install '' >/dev/null; grep swapoff "${T}/calls" | sort -u | paste -sd' ' -)"
 assert_eq "the script cannot be written: known before the disk is erased" "stops  0" "$(BSDINSTALL_SCRIPT="${T}/no/such/dir/x" _install '') $(grep -c 'gpart destroy' "${T}/calls")"
+
+# bsdinstall that fails leaves the new system mounted, and its next try found the disk busy:
+# measured, 308 times in a row
+_again() {
+    ( printf '' > "${T}/pools"; : > "${T}/calls"; rm -rf "${CHECKPOINT_DIR}"; FS_PROFILE=ufs TARGET_DISK=da0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b'; echo 0 > "${T}/n"
+      bsdinstall() { local n; n=$(( $(cat "${T}/n") + 1 )); echo "${n}" > "${T}/n"; echo "bsdinstall ${n}" >> "${T}/calls"; [[ ${n} -ge 3 ]]; }
+      try() { shift; until "$@"; do :; done; }; bsdinstall_run >/dev/null 2>&1 )
+    grep -E "gpart destroy|bsdinstall|umount -f ${MOUNTPOINT}\$" "${T}/calls" | sed "s|umount.*|umount|; s|gpart.*|wipe|" | paste -sd' ' -
+}
+assert_eq "every try starts with a free disk" "umount wipe umount wipe bsdinstall 1 umount wipe bsdinstall 2 umount wipe bsdinstall 3" "$(_again)"
 
 echo "=== What the summary says before anything is erased ==="
 _said() { ( echo "$1" | grep . > "${T}/pools" || true; TARGET_DISK=da0 DRY_RUN="${2:-0}"; pool_name_expected zroot ); }
