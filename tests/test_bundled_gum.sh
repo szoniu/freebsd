@@ -118,7 +118,7 @@ echo "=== Nothing is left, however the installer ends ==="
     assert_eq "…and no directory" "1 0" "$(_said int dirs) $(_left int)"
     # rm fails: the rest of the cleanup is still done, and the exit code stays
     assert_eq "the directory cannot be deleted: its exit code" "3" \
-        "$(_installer stuck 'init_dialog; rm() { return 1; }; exit 3')"
+        "$(_installer stuck 'init_dialog; _TARGET_MOUNTED=1; rm() { return 1; }; exit 3')"
     assert_eq "…and the rest is cleaned up" "done" "$(_said stuck teardown)"
     assert_eq "TERM: its exit code" "143" "$(_installer term "${USE}; kill -TERM \$\$; sleep 5")"
     assert_eq "…and no directory" "1 0" "$(_said term dirs) $(_left term)"

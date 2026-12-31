@@ -45,7 +45,7 @@ Na targecie po `git clone`/`git pull` zawsze świeży kod:
 cd /tmp/installer && git pull && exec /usr/local/bin/bash install.sh --resume
 ```
 - `--resume` wznawia od ostatniego checkpointu (w sesji: /tmp; cross-reboot: config na targecie w `/var/db/freebsd-installer/`).
-- Log do wysłania mi: `/tmp/freebsd-installer.log`. Generowany skrypt bsdinstall: `/tmp/freebsd-installer-install.cfg` (0600, **zawiera hashe — NIE wklejaj publicznie**).
+- Log do wysłania mi: `/tmp/freebsd-installer.log`. Generowany skrypt bsdinstall: nowy plik `/tmp/freebsd-installer-install.XXXXXX` w każdym przebiegu, kasowany na końcu; żeby go zostawić, uruchom z `BSDINSTALL_SCRIPT=/root/install.cfg` (0600, **zawiera hashe — NIE wklejaj publicznie**).
 - Suchy przebieg bez niszczenia dysku: `./install.sh --configure --dry-run` (sam wizard + podgląd generowanego skryptu).
 
 ## 3. WATCH LIST — co najpewniej zgrzytnie na realnym HW
@@ -90,5 +90,5 @@ Rzeczy **zweryfikowane tylko strukturalnie / na Linuksie** — pierwszy realny t
 
 1. Objaw (na którym ekranie/fazie, co się stało).
 2. `/tmp/freebsd-installer.log` (ostatnie ~50 linii: menu `try()` ma opcję „View log").
-3. Przy błędzie generacji/bsdinstall: `cat /tmp/freebsd-installer-install.cfg` (**zredaguj linie z `$6$`/ROOTPASS_ENC**).
+3. Przy błędzie generacji/bsdinstall: powtórz z `BSDINSTALL_SCRIPT=/root/install.cfg ./install.sh …` i `cat /root/install.cfg` (**zredaguj linie z `$6$`/ROOTPASS_ENC**).
 4. Sprzęt: `pciconf -lv | grep -A2 -E 'class=0x03|class=0x0280'`, `kenv -q smbios.system.product`, `sysctl machdep.bootmethod hw.physmem`.

@@ -15,7 +15,7 @@ readonly INSTALLER_NAME="FreeBSD TUI Installer"
 : "${CONFIG_FILE:=/tmp/freebsd-installer.conf}"
 
 # Generated bsdinstall scripted-install file (preamble + setup script).
-: "${BSDINSTALL_SCRIPT:=/tmp/freebsd-installer-install.cfg}"
+: "${BSDINSTALL_SCRIPT:=}"
 
 # FreeBSD distribution sets. The live memstick/DVD ships these in
 # /usr/freebsd-dist with a MANIFEST, so distextract uses them with no network.

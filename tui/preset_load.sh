@@ -2,6 +2,16 @@
 # tui/preset_load.sh — Optional preset loading screen
 source "${LIB_DIR}/protection.sh"
 
+# _import_or_say — Import a preset, or say why nothing was taken from it
+_import_or_say() {
+    local why
+    # A look first, for the reason; preset_import runs in this shell, not in $( )
+    if why=$(config_load "$1" 2>&1) && preset_import "$1"; then return 0; fi
+    why=$(grep -F '[ERROR] ' <<< "${why}" | sed 's/^\[ERROR\] //') || why="It cannot be read."
+    dialog_msgbox "Preset Not Loaded" "$1\n\n${why}\n\nNothing was changed." || true
+    return 1
+}
+
 # screen_preset_load — Skip / load-from-file / browse a saved preset
 # Returns: TUI_NEXT (0), TUI_BACK (1), TUI_ABORT (2)
 screen_preset_load() {
@@ -42,7 +52,7 @@ screen_preset_load() {
                 return "${TUI_BACK}"
             fi
 
-            preset_import "${file}"
+            _import_or_say "${file}" || return "${TUI_BACK}"
 
             _preset_offer_skip "Preset loaded from: ${file}"
             return "${TUI_NEXT}"
@@ -63,7 +73,7 @@ screen_preset_load() {
             local selected
             selected=$(dialog_menu "Select Preset" "${presets[@]}") || return "${TUI_BACK}"
 
-            preset_import "${selected}"
+            _import_or_say "${selected}" || return "${TUI_BACK}"
 
             _preset_offer_skip "Preset loaded: $(basename "${selected}")"
             return "${TUI_NEXT}"

@@ -70,7 +70,10 @@ cleanup() {
     stty echo </dev/tty 2>/dev/null || true
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
-    if [[ "${_NO_TEARDOWN:-0}" != "1" ]]; then
+    remove_bsdinstall_script || true
+    # Only what this process has mounted: a second ./install.sh, even --help, would
+    # otherwise take the pool away from an installation that is still running.
+    if [[ "${_TARGET_MOUNTED:-0}" == "1" ]]; then
         chroot_teardown 2>/dev/null || true
     fi
     if [[ ${rc} -ne 0 ]]; then
@@ -112,6 +115,7 @@ Options:
 EOF
 }
 
+CONFIG_GIVEN=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --configure) MODE="configure"; shift ;;
@@ -119,7 +123,7 @@ while [[ $# -gt 0 ]]; do
         --resume)    MODE="resume"; shift ;;
         --config)
             [[ $# -lt 2 ]] && die "--config requires a file argument"
-            CONFIG_FILE="$2"; shift 2 ;;
+            CONFIG_FILE="$2"; CONFIG_GIVEN=1; shift 2 ;;
         --dry-run)   DRY_RUN=1; shift ;;
         --force)     FORCE=1; shift ;;
         --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -245,6 +249,7 @@ main() {
             run_configuration_wizard
             ;;
         install)
+            if [[ ${CONFIG_GIVEN} -eq 0 ]]; then require_own_config; fi
             config_load "${CONFIG_FILE}"
             deserialize_detected_oses
             finalize_config

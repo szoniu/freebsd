@@ -67,6 +67,10 @@ screen_progress() {
         fi
     fi
 
+    # The target is mounted already, by a run that has died: the phases go on in it, so
+    # it is ours to unmount at the end.
+    if checkpoint_reached "mount_target"; then _TARGET_MOUNTED=1; fi
+
     # Stream command output to the terminal (and the log) during the long phases.
     export LIVE_OUTPUT=1
 
