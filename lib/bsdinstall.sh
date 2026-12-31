@@ -363,7 +363,7 @@ bsdinstall_mount_target() {
         local pool="${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}"
         _target_is_free_or "${pool}/*"
         if zpool list "${pool}" >/dev/null 2>&1; then
-            if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null)" != "${RESUME_POOL_ID}" ]]; then
+            if [[ -n "${RESUME_POOL_ID}" && "$(zpool get -H -o value guid "${pool}" 2>/dev/null || true)" != "${RESUME_POOL_ID}" ]]; then
                 die "Another pool called ${pool} is imported. Export it (zpool export ${pool}) and run the installer again. Nothing was changed."
             fi
             _TARGET_MOUNTED=1
@@ -398,7 +398,7 @@ bsdinstall_mount_target() {
         fi
     else
         local root_part esp_part
-        root_part="$(_resolve_part_by_type freebsd-ufs)"
+        root_part="${RESUME_ROOT_PART:-$(_resolve_part_by_type freebsd-ufs)}"      # there can be two
         _target_is_free_or "/dev/${root_part:-none}"
         _TARGET_MOUNTED=1
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then

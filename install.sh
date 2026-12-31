@@ -213,6 +213,8 @@ preflight_checks() {
 run_post_install() {
     einfo "=== Post-installation ==="
     forget_progress_on_target
+    # After that: it keeps the system as it is now for good, and the progress has the hashes
+    create_baseline_be
     chroot_teardown
     if dialog_yesno "Reboot" "Installation complete. Reboot now?"; then
         einfo "Rebooting..."
@@ -262,7 +264,6 @@ main() {
             if [[ ${CONFIG_GIVEN} -eq 1 ]]; then die "--resume takes the settings from the disk; --config goes with --install"; fi
             init_dialog
             resume_interrupted
-            if [[ -z "${_RESUME_COPY}" ]]; then config_load "${CONFIG_FILE}"; fi
             deserialize_detected_oses
             finalize_config
             say_dropped_options "The saved configuration"

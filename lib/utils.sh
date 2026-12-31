@@ -294,7 +294,10 @@ checkpoint_migrate_to_target() {
     local target_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
     [[ "${CHECKPOINT_DIR}" == "${target_dir}" ]] && return 0
     mkdir -p "${target_dir}"
-    [[ -d "${CHECKPOINT_DIR}" ]] && cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" 2>/dev/null || true
+    # The only record of what is done: deleted here once it is there
+    if [[ -n "$(command ls "${CHECKPOINT_DIR}" 2>/dev/null)" ]]; then
+        cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" || die "The progress cannot be written to the new system. Is the disk full?"
+    fi
     rm -rf "${CHECKPOINT_DIR}"
     CHECKPOINT_DIR="${target_dir}"
     export CHECKPOINT_DIR

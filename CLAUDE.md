@@ -226,13 +226,15 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   UFS partition, works on a private copy of what it finds, and mounts the target again whatever the checkpoints say.
   The disk is the one it was found on, not the name in the settings: names change with the disks connected.
 - **A phase is on the disk before it is marked as done** (`make_it_last`): `zpool sync`, and on UFS read-only and back,
-  because `sync` there only starts the writing. A power cut took the last three finished phases with it, and the package
-  database was damaged, `fsck` or not. So on UFS every mark comes with `state.tar` (settings and that database), and
-  `--resume` goes back to it: packages of the phase that was cut off are installed anew. ZFS needs none of this.
-- **Nothing found ends with a message**, not with a new installation: finished, encrypted and closed (GELI: `geli attach`
+  because `sync` there saves nothing for up to half a minute (measured on a raw disk: 0 of 40 files after `sync` and
+  5 s, 40 of 40 this way). With a file open for writing read-only is refused; then `fsync` on every file and directory.
+- **Try UFS only on a raw image or with `cache=writethrough`.** UFS never tells the disk to empty its cache, so killing
+  QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.
+- **Nothing found ends with a message**, not with a new installation: encrypted and closed (GELI: `geli attach`
   first), several with nobody to ask. Rebuilding lost settings from an installed system is not there (freebsd#2).
-- Stopped before the first mount, the checkpoints are only in `/tmp` of the medium: `--resume` uses them in the same
-  session, and only when root made the directory (`is_own_dir`).
+- Stopped before the first mount (`bsdinstall` itself), there is nothing on the disk that says so: `--install` again.
+- **`freebsd-install-baseline` is made after `forget_progress_on_target`**: a boot environment keeps the system as it is for
+  good, the settings with the hashes included.
 - `screen_progress()` without `--resume` still offers to go on when it finds checkpoints in `/tmp`; "No" wipes the disk.
 - `checkpoint_validate` still has Void-era cases (`vmlinuz`, `xbps`) that do not apply to FreeBSD and is not called.
 

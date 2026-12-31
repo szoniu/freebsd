@@ -13,6 +13,7 @@ _KEEP_DISK=0              # going on with what is on the disk: nothing may parti
 _RESUME_COPY=""           # private directory with the settings and checkpoints found
 _PROBE_DIR="" _PROBE_POOL=""   # what is mounted for a look right now
 RESUME_POOL_ID=""         # two disks can both have a pool called zroot
+RESUME_ROOT_PART=""       # and one disk two partitions with UFS
 
 readonly _PROGRESS_CONFIG="freebsd-installer.conf"
 
@@ -36,7 +37,8 @@ save_progress_on_target() {
 # sync is not enough on UFS, it only starts the writing: a power cut took the last half a
 # minute with it, three finished phases, and the package database was damaged. Turning the
 # filesystem read-only and back waits for all of it. That is refused while something has a
-# file open for writing.
+# file open for writing; then fsync, one by one. What the disk keeps in a cache of its own
+# is beyond this: UFS never asks it to write that.
 make_it_last() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
@@ -44,8 +46,8 @@ make_it_last() {
     elif mount -u -o ro "${MOUNTPOINT}" 2>/dev/null; then
         try "Mounting the new system for writing again" mount -u -o rw "${MOUNTPOINT}"
     else
-        local i
-        for i in 1 2 3; do sync; sleep 1; done
+        # Not the other filesystems below it
+        find "${MOUNTPOINT}" -xdev \( -type f -o -type d \) -exec fsync {} + || ewarn "Not everything was written to the disk at once"
     fi
 }
 
@@ -67,6 +69,8 @@ save_state() {
 restore_state() {
     local tar="${MOUNTPOINT}${RESUME_DIR_ON_TARGET}/state.tar"
     if [[ "${DRY_RUN:-0}" == "1" || "${_KEEP_DISK}" != "1" || "${FS_PROFILE:-zfs}" == "zfs" || ! -s "${tar}" ]]; then return 0; fi
+    # Every phase is done, and the system may have been in use since
+    if [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]]; then return 0; fi
     # Left by the damaged database, and it would be applied to the good one
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite-"*
     try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
@@ -76,19 +80,19 @@ restore_state() {
 # system must not keep a copy of the hashes
 forget_progress_on_target() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
-    rm -rf "${MOUNTPOINT:?}${RESUME_DIR_ON_TARGET}"
+    rm -rf "${MOUNTPOINT:?}${RESUME_DIR_ON_TARGET:?}"
     sync
 }
 
 # --- A look at the disks ------------------------------------------------------
 
-# progress_state <root of a system> — "unfinished", "finished", or nothing
-progress_state() {
+# has_progress <root of a system> — Is there an installation to go on with? One that was
+# cut off after its last phase counts as well: the hashes are still there to be removed.
+has_progress() {
     local dir="$1${RESUME_DIR_ON_TARGET}"
-    if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 0; fi
+    if [[ ! -s "${dir}/${_PROGRESS_CONFIG}" || ! -f "${dir}/checkpoints/bsdinstall" ]]; then return 1; fi
     # Made by us they are no links; on somebody else's disk one can lead anywhere
-    if [[ -L "$1/var" || -L "$1/var/db" || -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" ]]; then return 0; fi
-    if [[ -f "${dir}/checkpoints/finalize" ]]; then echo "finished"; else echo "unfinished"; fi
+    if [[ -L "$1/var" || -L "$1/var/db" || -L "${dir}" || -L "${dir}/${_PROGRESS_CONFIG}" || -L "${dir}/checkpoints" || -L "${dir}/checkpoints/bsdinstall" ]]; then return 1; fi
 }
 
 # release_probe — Let go of what was mounted for a look; also called on the way out
@@ -119,8 +123,8 @@ _probe_ufs() {
     mount -r -t ufs "/dev/$1" "${_PROBE_DIR}" 2>/dev/null
 }
 
-# _pools_to_look_into — Ids of the pools that are not imported
-_pools_to_look_into() { zpool import 2>/dev/null | awk '$1 == "id:" { print $2 }' || true; }
+# _pools_to_look_into — "<id> <name>" of the pools that are not imported
+_pools_to_look_into() { zpool import 2>/dev/null | awk '$1 == "pool:" { n = $2 } $1 == "id:" { print $2, n }' || true; }
 
 # _parts_of_type <type> — Partitions of that type on all disks
 _parts_of_type() { gpart show -p 2>/dev/null | awk -v t="$1" 'NF >= 4 && $4 == t { print $3 }' || true; }
@@ -133,7 +137,8 @@ _disk_of() {
         real=$(glabel status -s 2>/dev/null | awk -v l="${part}" '$1 == l { print $3; exit }') || real=""
         part="${real:-${part}}"
     fi
-    sed 's/[ps][0-9][0-9]*$//' <<< "${part}"
+    # A label nobody could resolve is not a disk
+    if [[ "${part}" != */* ]]; then sed 's/[ps][0-9][0-9]*$//' <<< "${part}"; fi
 }
 
 # _disk_of_pool <pool> — The disk its first device is on
@@ -180,34 +185,30 @@ is_own_dir() {
 
 # --- --resume -----------------------------------------------------------------
 
-# find_interrupted — Look for an unfinished installation; sets FOUND (one line each:
-# <kind> <what to import or mount> <disk>) and FINISHED (the disks of finished ones)
+# find_interrupted — Look for an unfinished installation; sets FOUND, one line each:
+# <kind> <what to import or mount> <disk> <name of the pool>
+_found() { FOUND+=("$1 $2 ${3:--} ${4:-}"); }      # "-": the disk is not known
 find_interrupted() {
-    FOUND=() FINISHED=()
-    local id part state disk
+    FOUND=()
+    local id name part source
 
     # Still mounted, by a run that was killed: nothing to import
-    state=$(progress_state "${MOUNTPOINT}")
-    if [[ "${state}" == "unfinished" ]]; then FOUND+=("mounted ${MOUNTPOINT} -"); return 0; fi
+    source=$(_source_of "${MOUNTPOINT}")
+    if [[ -n "${source}" ]] && has_progress "${MOUNTPOINT}"; then
+        if [[ "${source}" == /dev/* ]]; then _found mounted "${source#/dev/}" "$(_disk_of "${source}")"
+        else _found mounted "${source}" "$(_disk_of_pool "${source%%/*}")" "${source%%/*}"; fi
+        return 0
+    fi
 
-    for id in $(_pools_to_look_into); do
-        if _probe_pool "${id}"; then
-            state=$(progress_state "${_PROBE_DIR}"); disk=$(_disk_of_pool "${_PROBE_POOL}")
-            case "${state}" in
-                unfinished) FOUND+=("zfs ${id} ${disk}") ;;
-                finished)   FINISHED+=("${disk}") ;;
-            esac
+    while read -r id name; do
+        if [[ -n "${id}" ]] && _probe_pool "${id}" && has_progress "${_PROBE_DIR}"; then
+            _found zfs "${id}" "$(_disk_of_pool "${_PROBE_POOL}")" "${name}"
         fi
         release_probe
-    done
+    done <<< "$(_pools_to_look_into)"
     for part in $(_parts_of_type freebsd-ufs); do
-        if _probe_ufs "${part}"; then
-            state=$(progress_state "${_PROBE_DIR}"); disk=$(_disk_of "${part}")
-            case "${state}" in
-                unfinished) FOUND+=("ufs ${part} ${disk}") ;;
-                finished)   FINISHED+=("${disk}") ;;
-            esac
-        fi
+        if [[ -e "/dev/${part}.eli" ]]; then part="${part}.eli"; fi
+        if _probe_ufs "${part}" && has_progress "${_PROBE_DIR}"; then _found ufs "${part}" "$(_disk_of "${part}")"; fi
         release_probe
     done
 }
@@ -215,11 +216,11 @@ find_interrupted() {
 # _choose_found — Which of several; prints the line
 _choose_found() {
     local -a items=()
-    local entry kind what disk
+    local entry kind what disk name
     if [[ ${#FOUND[@]} -eq 1 ]]; then echo "${FOUND[0]}"; return 0; fi
     if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then return 1; fi
     for entry in "${FOUND[@]}"; do
-        read -r kind what disk <<< "${entry}"
+        read -r kind what disk name <<< "${entry}"
         items+=("${entry}" "interrupted installation on ${disk} (${kind})")
     done
     dialog_menu "Which Installation Should Be Resumed" "${items[@]}"
@@ -228,18 +229,10 @@ _choose_found() {
 # resume_interrupted — Everything --resume needs before the phases go on. Dies with the
 # reason when there is nothing to go on with; nothing is changed until it returns.
 resume_interrupted() {
-    local entry kind what disk closed ours="${CHECKPOINT_DIR}"
+    local entry kind what disk name closed
     find_interrupted
 
     if [[ ${#FOUND[@]} -eq 0 ]]; then
-        # Stopped between the base system and the first mount: known in this session only
-        if is_own_dir "${ours}" && [[ -f "${ours}/bsdinstall" ]] && config_is_ours "${CONFIG_FILE}"; then
-            _KEEP_DISK=1
-            return 0
-        fi
-        if [[ ${#FINISHED[@]} -gt 0 ]]; then
-            die "The installation on ${FINISHED[*]} is finished, there is nothing to resume. Nothing was changed. Restart into it."
-        fi
         closed=$(closed_containers | paste -sd' ' -)
         if [[ -n "${closed}" ]]; then
             die "No interrupted installation was found, but these partitions are encrypted and closed: ${closed}. Nothing was changed. Open the right one (geli attach ${closed%% *}) and run --resume again."
@@ -248,11 +241,11 @@ resume_interrupted() {
     fi
 
     entry=$(_choose_found) || die "More than one interrupted installation was found, and none was chosen: $(printf '%s; ' "${FOUND[@]}")nothing was changed."
-    read -r kind what disk <<< "${entry}"
+    read -r kind what disk name <<< "${entry}"
     case "${kind}" in
         mounted) _keep_copy "${MOUNTPOINT}" ;;
         zfs)     _probe_pool "${what}" && _keep_copy "${_PROBE_DIR}" && RESUME_POOL_ID="${what}" ;;
-        ufs)     _probe_ufs "${what}" && _keep_copy "${_PROBE_DIR}" ;;
+        ufs)     _probe_ufs "${what}" && _keep_copy "${_PROBE_DIR}" && RESUME_ROOT_PART="${what}" ;;
         *)       false ;;
     esac || { release_probe; die "The settings of the interrupted installation cannot be read. Nothing was changed."; }
     release_probe
@@ -263,15 +256,19 @@ resume_interrupted() {
     # Checked again and mounted again, whatever was done before the restart
     rm -f "${CHECKPOINT_DIR}/preflight" "${CHECKPOINT_DIR}/mount_target"
     config_load "${CONFIG_FILE}" || die "The settings of the interrupted installation are damaged. Nothing was changed."
-    if [[ "${kind}" != "mounted" ]]; then
-        : "${FS_PROFILE:=${kind}}"      # not named: finalize_config would take ZFS for granted
-        export FS_PROFILE
-        if [[ "${FS_PROFILE}" != "${kind}" ]]; then
-            die "The settings found on ${disk} are for ${FS_PROFILE}, and the system is on ${kind}: they do not fit together. Nothing was changed."
-        fi
+    # Only a pool has a name
+    if [[ "${kind}" == "mounted" ]]; then if [[ -n "${name}" ]]; then kind="zfs"; else kind="ufs"; fi; fi
+    : "${FS_PROFILE:=${kind}}"      # not named: finalize_config would take ZFS for granted
+    export FS_PROFILE
+    if [[ "${FS_PROFILE}" != "${kind}" ]]; then
+        die "The settings found on ${disk} are for ${FS_PROFILE}, and the system is on ${kind}: they do not fit together. Nothing was changed."
     fi
+    if [[ -n "${name}" ]]; then ZFS_POOL_NAME="${name}"; export ZFS_POOL_NAME; fi
     # Names of disks are given anew at every start
-    if [[ "${disk}" != "-" && -n "${disk}" && "${TARGET_DISK#/dev/}" != "${disk}" ]]; then
+    if [[ "${disk}" == "-" ]]; then
+        die "It cannot be told which disk the interrupted installation (${what}) is on. Nothing was changed."
+    fi
+    if [[ "${TARGET_DISK#/dev/}" != "${disk}" ]]; then
         ewarn "The disk that was ${TARGET_DISK} is ${disk} now"
         TARGET_DISK="${disk}"
         export TARGET_DISK

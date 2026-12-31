@@ -88,13 +88,13 @@ _system_verify_root_password() {
     return 0
 }
 
-# _system_create_baseline_be — ZFS-only: snapshot the pristine install as a named
+# create_baseline_be — ZFS-only: snapshot the pristine install as a named
 # boot environment. freebsd-update/pkg auto-create BEs on later upgrades, but a
 # clean post-install baseline gives the user an immediate, known-good rollback
 # target ("bectl activate freebsd-install-baseline" from the loader menu) before
 # they ever touch the system. Creation is <1s (snapshot+clone). UFS has no bectl
 # at all, so we only warn there — there is no equivalent to fabricate.
-_system_create_baseline_be() {
+create_baseline_be() {
     if [[ "${FS_PROFILE:-zfs}" != "zfs" ]]; then
         ewarn "UFS profile: bectl/boot environments unavailable — skipping baseline BE"
         return 0
@@ -347,7 +347,6 @@ system_finalize() {
 
     _system_reassert_login_conf
     _system_verify_root_password
-    _system_create_baseline_be
     _system_reassert_efi_entry
     _system_configure_wifi
     _system_write_postinstall_notes
