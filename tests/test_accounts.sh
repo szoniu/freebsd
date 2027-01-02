@@ -66,6 +66,17 @@ assert_eq "…and said why, each time" "3" "$(wc -l < "${T}/said" | tr -d ' ')"
 _keys() { ( unset SSH_CONNECTION; : > "${CALLS}"; : > "${T}/vt"; : > "${T}/tty"; KEYBOARDS=("${T}/tty" "${T}/vt"); kbdcontrol() { if [[ -n "${IN_TMUX:-}" && "$(readlink /proc/self/fd/0)" != */vt ]] || [[ -n "${NO_KEYS:-}" ]]; then echo "kbdcontrol: setting keymap: Inappropriate ioctl for device" >&2; return 0; fi; echo "kbd $(basename "$2")" >> "${CALLS}"; }; eval "$1" ) >/dev/null 2>&1; paste -sd' ' "${CALLS}"; }
 assert_eq "on the console; in tmux there; over SSH there is nothing to switch" "kbd de.kbd|kbd de.kbd|" "$(_keys 'use_keymap de.kbd')|$(IN_TMUX=1 _keys 'use_keymap de')|$(_keys 'SSH_CONNECTION=x; use_keymap de.kbd')"
 assert_eq "it could not be switched: known" "fine no fine" "$(_keys 'use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"') $(NO_KEYS=1 _keys 'use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"') $(NO_KEYS=1 _keys 'SSH_CONNECTION=x; use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"')"
+# ly, the login screen of KDE, leaves out what is not plain ASCII (02.01.2027, FreeBSD 15.2)
+_passwords() { # <display manager> <password of the user, typed first> <typed when it was refused>
+    ( DISPLAY_MANAGER="$1"; export FIRST="$2" SECOND="$3" N="${T}/n-$1-$RANDOM"; : > "${N}"
+      use_keymap() { :; }; generate_password_hash() { echo "hash of $1"; }
+      dialog_passwordbox() { case "$2" in *"root password"*) echo toor ;; *) if [[ -s "${N}" ]]; then echo "${SECOND}"; else echo "${FIRST}"; fi ;; esac; }
+      dialog_msgbox() { echo "$2" > "${N}"; }; dialog_inputbox() { echo "$3"; }; dialog_radiolist() { echo doas; }
+      screen_user_config >/dev/null 2>&1; echo "${USER_PASSWORD_HASH}|$([[ -s "${N}" ]] && echo told || echo quiet)" )
+}
+assert_eq "ly: a password it cannot take is refused, and why is said" "hash of zolwik|told" "$(_passwords ly żółwik zolwik)"
+assert_eq "ly: every sign of ASCII is fine" 'hash of a b~!"#$%&/()=?\^`{|}|quiet' "$(_passwords ly 'a b~!"#$%&/()=?\^`{|}' zolwik)"
+assert_eq "SDDM and the console take the letters" "hash of żółwik|quiet" "$(_passwords sddm żółwik zolwik)"
 assert_eq "a preset goes past the screen with the keymap" "kbd de.kbd" "$(_keys 'KEYMAP=de.kbd; dialog_passwordbox() { return 1; }; screen_user_config')"
 assert_eq "the keyboard of the new system is on before the passwords are typed" "kbd de.kbd" "$(_keys 'dialog_menu() { echo de.kbd; }; dialog_inputbox() { echo UTC; }; dialog_radiolist() { echo en_US.UTF-8; }; for _try in 1; do screen_locale_config; done' | grep -o 'kbd de.kbd')"
 

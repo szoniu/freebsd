@@ -22,6 +22,9 @@ _valid_username() {
     [[ "$1" =~ ^[a-z][a-z0-9_-]*$ ]]
 }
 
+# _only_ascii <text> — Nothing but what ly passes on (getEnabledPrintableAscii in its source)
+_only_ascii() { local LC_ALL=C; [[ "$1" != *[!\ -~]* ]]; }
+
 screen_user_config() {
     # --- Root password (with confirmation loop) ---
     local root_pass1 root_pass2 problem
@@ -98,6 +101,10 @@ screen_user_config() {
 
         if [[ -z "${user_pass1}" ]]; then
             dialog_msgbox "Error" "Password cannot be empty."
+            continue
+        fi
+        if [[ "${DISPLAY_MANAGER:-}" == "ly" ]] && ! _only_ascii "${user_pass1}"; then
+            dialog_msgbox "Error" "ly, the login screen of this desktop, takes only the letters, digits and signs of ASCII. It leaves out the others (ą, ü, é), and this password would never fit there.\n\nChoose one without them."
             continue
         fi
 
