@@ -433,6 +433,7 @@ set-e / pipefail / dialog-arity traps carried over from the Linux family that ST
   file, and double-escape `\\` inside the inner `login.conf` heredoc.
 - **`pciconf -lv` has two id formats** — `vendor=0x… device=0x…` (new) AND `chip=0xDDDDVVVV`
   (legacy: device = high 16 bits, vendor = low 16). The parser must handle both.
+  And a device FreeBSD has no name for has no line `device = …`: it is printed as "unnamed device", not left out.
 - **RAM is `hw.physmem` in BYTES** — not `hw.realmem` (PCI-hole) or `hw.usermem`.
 - **`kenv -q`** — the `-q` is load-bearing under set -e (silent on missing key); whitebox SMBIOS
   can be empty ("To Be Filled By O.E.M.").
