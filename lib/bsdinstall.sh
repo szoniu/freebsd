@@ -179,7 +179,7 @@ bsdinstall() {
 	scriptedpart) ${UFS_STEP:-ufs_plain_part} "$@" ;;
 	# ZFS for BIOS alone has no ESP, so the fstab has no mount point in it, and "umount -a" with
 	# an empty list ends with 1: the finished system passed for a failed installation
-	umount)       command bsdinstall "$@" || ! awk '$2 ~ "^/" { found = 1 } END { exit !found }' "$PATH_FSTAB"; return ;;
+	umount)       command bsdinstall "$@" || own_nothing_mounted; return ;;
 	*)            command bsdinstall "$@"; return ;;
 	esac
 	own_names
@@ -222,6 +222,9 @@ ufs_plain_part() {
 			printf '/dev/%sp%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$OWN_DISK" "$i" >> "$PATH_FSTAB"
 		fi ;;
 	esac
+}
+own_nothing_mounted() {
+	[ "$(awk '$2 ~ "^/" { n++ } END { print n + 0 }' "$PATH_FSTAB")" = 0 ] || return 1
 }
 own_part_of() { gpart show "$OWN_DISK" | awk -v t="$1" '$4 == t { print $3; exit }'; }
 own_names() {
