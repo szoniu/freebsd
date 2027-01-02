@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Example hook: runs before the first phase (not again with --resume, not in a dry run)
+# Example hook: runs before the first phase (not again when an installation goes on, not in a dry run)
 # Copy this file without .example extension and make it executable:
 #   cp before_install.sh.example before_install.sh
 #   chmod +x before_install.sh

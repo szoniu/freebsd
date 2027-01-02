@@ -59,6 +59,8 @@ mkdir "${T}/hooks"; printf '#!/bin/sh\necho ran >> "%s/ran"\n' "${T}" > "${T}/ho
 _hook() { ( HOOKS_DIR="${T}/hooks"; rm -f "${T}/ran"; DRY_RUN="$1"; maybe_exec before_install; maybe_exec after_install ) >/dev/null 2>&1; wc -l 2>/dev/null < "${T}/ran" | tr -d ' ' || true; }
 assert_eq "they run; in a dry run they do not" "2 " "$(_hook 0) $(_hook 1 2>/dev/null)"
 
+assert_eq "…nor when it goes on in the same session" "hook:after_install" "$(NON_INTERACTIVE=0 YES=0 _progress 'mkdir -m 700 "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/bsdinstall"' | tr ' ' '\n' | grep hook | paste -sd' ' -)"
+
 echo "=== A dry run ==="
 # _dry <MODE> <CONFIG_GIVEN> — where the settings go
 _dry() { ( MODE="$1" CONFIG_GIVEN="$2" DRY_RUN=1 _DRY_RUN_DIR=""; eval "$(sed -n '/^own_dry_run_dir()/,/^}/p' "${SCRIPT_DIR}/install.sh")"; own_dry_run_dir; basename "${CONFIG_FILE}" ); }
@@ -97,6 +99,8 @@ assert_eq "…and the note says which line to add" "1" "$(grep -c 'include "gpd-
 _notes() { ( R="${T}/n"; mkdir -p "${R}/root"; DEVICE_PROFILE=gpd_pocket4 FS_PROFILE=zfs DESKTOP_TYPE=niri; try() { shift; "$@"; }; chroot() { shift; if [[ "$1" == /bin/sh ]]; then sh -c "$(/bin/sed "s|/root/POST|${R}/root/POST|g" <<< "$3")"; fi; }
     echo "line for the GPD" | _quirk_note_append; _system_write_postinstall_notes; _system_write_postinstall_notes; cat "${R}/root/POST-INSTALL-NOTES.txt" ) 2>/dev/null; }
 assert_eq "the notes about this machine are still there at the end, behind the general part, once each" "1 1 yes" "$(_notes > "${T}/notes"; echo "$(grep -c 'line for the GPD' "${T}/notes") $(grep -c 'POST-INSTALL NOTES' "${T}/notes") $([[ "$(tail -1 "${T}/notes")" == "line for the GPD" ]] && echo yes)")"
+_full() { ( trap '' XFSZ; ulimit -f 1; _notes ) > "${T}/notes" 2>/dev/null; }
+rm -rf "${T}/n"; assert_eq "no room for them: those from before are not lost" "1" "$(_full; grep -c 'line for the GPD' "${T}/n/root/POST-INSTALL-NOTES.txt")"
 _close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; sysctl() { echo da0 da1; }; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { if [[ "$*" == "show -p da0" && -n "${BY_SERIAL:-}" ]]; then return 1; fi; printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
 assert_eq "the encrypted disk is closed at the end, no other one; still mounted: not" "detach /dev/da0p3.eli|" "$(_close 0)|$(_close 1)"
 assert_eq "…also when its table goes by the serial number" "detach /dev/da0p3.eli" "$(eval "$(declare -f _close | /bin/sed "s/gpart () *$/&/; s/da0p1 efi/diskid\/DISK-S1p1 efi/; s/da0p3 freebsd-ufs/diskid\/DISK-S1p3 freebsd-ufs/; s/40 99 da0 GPT/40 99 diskid\/DISK-S1 GPT/")"; glabel() { echo ' diskid/DISK-S1  N/A  da0'; }; BY_SERIAL=1 _close 0)"

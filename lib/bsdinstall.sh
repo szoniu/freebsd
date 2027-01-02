@@ -539,8 +539,8 @@ _loader_set() {
 	case "\$_n" in ''|*[!0-9]*) return 1 ;; esac
 	{ grep -v "^\${_e}=" "\$_f" || true; printf '%s="%s"\\n' "\$1" "\$2"; } > "\$_f.new"
 	# A full disk: half of it would be without the line that opens an encrypted one
-	if [ "\$(wc -l < "\$_f.new")" -ne \$((_n + 1)) ]; then rm -f "\$_f.new"; return 1; fi
-	mv "\$_f.new" "\$_f"
+	# Asked this way round: when wc says nothing, the old one stays
+	if [ "\$(wc -l < "\$_f.new")" -eq \$((_n + 1)) ]; then mv "\$_f.new" "\$_f"; else rm -f "\$_f.new"; return 1; fi
 }
 $( [[ "${FS_PROFILE}" == "zfs" ]] && echo 'sysrc -f /boot/loader.conf zfs_load=YES' )
 $( [[ -n "${ARC_MAX_BYTES:-}" ]] && echo "_loader_set vfs.zfs.arc_max ${ARC_MAX_BYTES}" )

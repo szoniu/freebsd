@@ -270,7 +270,8 @@ _real_part() {
         fi
         part="${real}"
     done
-    if [[ -n "${part}" && "${part}" != */* ]]; then echo "${part}${eli}"; fi
+    # Only what can be the name of a device: it goes into windows, and behind /dev/
+    if [[ "${part}" =~ ^[A-Za-z0-9_.-]+$ ]]; then echo "${part}${eli}"; fi
 }
 
 # _other_pools — Imported, and not what this system runs from
@@ -285,7 +286,7 @@ _disk_of() {
     local part
     part=$(_real_part "$1")
     part="${part%.eli}"
-    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*[a-h]*$//' <<< "${part}"; fi      # da0s2a as well
+    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*[a-h]\{0,1\}$//' <<< "${part}"; fi      # da0s2a as well
 }
 
 # _disk_of_pool <pool> — The disk its first device is on

@@ -63,6 +63,7 @@ close_encrypted() {
     if [[ "${DRY_RUN:-0}" == "1" || "${_TARGET_MOUNTED:-0}" == "1" ]]; then return 0; fi
     for part in $(_tables_on "${TARGET_DISK}" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
         part=$(_real_part "${part}")
+        if [[ -z "${part}" ]]; then continue; fi
         if [[ -e "${ELI_DIR}/${part}.eli" ]]; then geli detach "/dev/${part}.eli" 2>/dev/null || true; fi
     done
 }

@@ -338,7 +338,12 @@ assert_eq "a disk cannot write into the window about it" "0 0 1" "$(_shown nda0 
 # As zdb prints a name with line feeds in it. "part" is a variable of the function that reads it
 printf "LABEL 0 \n    name: 'x\n    vdev_children: part[\$(touch\${IFS}${T}/pwned)]\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
 assert_eq "…nor run anything: what should be a number is one, or nothing" "0 nda0 no" "$(_shown nda0) $([[ -e "${T}/pwned" ]] && echo yes || echo no)"
-rm "${T}/zfs-on-nda0p4"
+assert_eq "…and it cannot hide that the pool has more disks" "yes" "$(_has 'ZFS pool x is on more disks')"
+_zfs_label nda0p4 'tank backup' 1 /dev/nda0p4; _zfs_label nda0p3 tank 2 /dev/nda0p3
+assert_eq "…nor the one of another pool, with a name that has the other in it" "yes" "$(_zfs_label nda0p1 'my tank backup' 1 /dev/nda0p1; _shown nda0 >/dev/null; _has 'ZFS pool tank is on more disks')"
+rm "${T}"/zfs-on-*
+echo '  gpt/odd  N/A  nda0p1\n\033[2J' >> "${LABELS}"
+assert_eq "what is no name of a device is none" "nda0p1|" "$(CHOICE=nda0 _screen _real_part 'set -- gpt/fine; echo "  gpt/fine  N/A  nda0p1" >> "${LABELS}"' : >/dev/null; for _l in gpt/fine gpt/odd; do ( export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib"; for _m in constants logging utils resume; do source "${LIB_DIR}/${_m}.sh"; done; _real_part "${_l}" ); [[ "${_l}" == gpt/odd ]] || echo '|'; done | paste -sd'\0' -)"
 _mounted() { _shown nda0 "mount() { printf '%s\t%s\tufs\trw\t0 0\n' '$1' '$2'; }; _tables_on() { :; }" >/dev/null; }
 assert_eq "mounted from a slice of an MBR disk" "yes" "$(_mounted /dev/nda0s2a /media; _has 'In use right now: /dev/nda0s2a is mounted at /media')"
 echo '  msdosfs/A\nB  N/A  nda0s1' >> "${LABELS}"

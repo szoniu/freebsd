@@ -145,7 +145,8 @@ screen_progress() {
     # Stream command output to the terminal (and the log) during the long phases.
     export LIVE_OUTPUT=1
 
-    if [[ "${_KEEP_DISK}" != "1" ]]; then maybe_exec "before_install"; fi      # not again with --resume
+    # Not again when it goes on, with --resume or in the same session
+    if [[ "${_KEEP_DISK}" != "1" ]] && ! checkpoint_reached "bsdinstall"; then maybe_exec "before_install"; fi
     _run_phase "preflight"     "Preflight checks"               preflight_checks
     _run_phase "bsdinstall"    "Installing FreeBSD base system" _phase_bsdinstall
     _run_phase "mount_target"  "Mounting the installed system"  _phase_mount_target

@@ -487,20 +487,20 @@ _content_without_partitions() {
 # _zfs_and_in_use <disk> — What the table of partitions does not say: a pool that has more
 # disks than this one and is lost without it, and what is open right now. For a window.
 _zfs_and_in_use() {
-    local TARGET_DISK="$1" part label pool others disks seen=" " text=""      # the functions below go by TARGET_DISK
+    local TARGET_DISK="$1" part label pool others disks seen="|" text=""      # the functions below go by TARGET_DISK
     for part in "$1" $(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
         part=$(_real_part "${part}")
         if [[ -z "${part}" ]]; then continue; fi
         if [[ -e "${ELI_DIR}/${part}.eli" ]]; then part+=".eli"; text+="\\nIn use right now: the encrypted ${part%.eli} is open"; fi
         label=$(zdb -l "/dev/${part}" 2>/dev/null) || continue
         pool=$(awk -F"'" '$1 ~ /^ *name: $/ { print $2; exit }' <<< "${label}" | _plain)
-        if [[ -z "${pool}" || "${seen}" == *" ${pool} "* ]]; then continue; fi
-        seen+="${pool} "
+        if [[ -z "${pool}" || "${seen}" == *"|${pool}|"* ]]; then continue; fi      # _plain leaves no "|" in a name
+        seen+="${pool}|"
         others=$(awk -F"'" '$1 ~ /^ *path: $/ { print $2 }' <<< "${label}")
         # A name with a line feed in it can say anything here, and bash works out part[$(...)]:
-        # a made-up disk would run commands as root while it is being looked at
-        disks=$(awk '$1 == "vdev_children:" { print $2; exit }' <<< "${label}")
-        if [[ ! "${disks}" =~ ^[0-9]{1,9}$ ]]; then disks=1; fi
+        # a made-up disk would run commands as root while it is being looked at. Numbers only,
+        # and the largest: the name comes first, and could say that there is one disk.
+        disks=$(awk '$1 == "vdev_children:" && $2 ~ /^[0-9]+$/ && length($2) < 10 && $2 + 0 > n { n = $2 + 0 } END { print n + 0 }' <<< "${label}")
         if [[ ${disks} -gt 1 || "$(grep -c . <<< "${others}" || true)" -gt 1 ]]; then
             text+="\\nThe ZFS pool ${pool} is on more disks than this one, and may be lost without it: $(paste -sd' ' - <<< "${others}" | _plain)"
         fi
