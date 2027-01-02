@@ -14,8 +14,14 @@ sprawdzone 02.01.2027 w maszynie wirtualnej z prawdziwym memstickiem 15.2, reszt
 3. **Kabel albo USB-Ethernet.** Nośnik nie ma `base.txz`, więc bez sieci nie ma instalacji (VM).
 4. W menu nośnika `Shell`, potem `mount -uw /` **przed wszystkim innym** (VM: bez tego `git` się nie zainstaluje) i kopia
    `/tmp` do `/usr/local/tmp.bak` z README (bez niej znika DNS).
-5. `sh live-hw-check.sh` i przeczytaj FAIL-e (niżej). Dopiero potem `kldload i915kms` albo `kldload amdgpu`: konsola ma
-   zamrugać i wrócić. Panika albo czarny ekran tutaj = nie instaluj, dysk jest nietknięty.
+5. `sh live-hw-check.sh` i przeczytaj FAIL-e (niżej). Potem sterownik grafiki, **zanim dysk zostanie skasowany**. Na nośniku
+   go nie ma, a wolnego miejsca jest 18 MB, więc moduły idą do pamięci (VM: instalują się i wczytują; zmienne z kroku 4 README):
+   ```sh
+   mount -t tmpfs -o size=1g tmpfs /boot/modules
+   pkg install -y drm-kmod
+   kldload i915kms        # AMD: kldload amdgpu
+   ```
+   Konsola ma zamrugać i wrócić, a `ls /dev/dri` pokazać `card0`. Panika albo czarny ekran = nie instaluj, dysk jest nietknięty.
 6. W kreatorze:
    - dysk poznaj po **modelu i numerze seryjnym**, nie po nazwie;
    - karta graficzna ma być rozpoznana z nazwy albo jako „unnamed device” z właściwym producentem; `unknown` = wybierz
@@ -116,7 +122,7 @@ grafiki/WiFi dziedziczy z jego field-testu. Różnice, które bolą:
 
 ## Wspólne (każda maszyna, po czystym przejściu live-hw-check)
 
-1. `kldload i915kms` na live — konsola musi przełączyć się bez paniki; dopiero potem instalacja.
+1. Sterownik grafiki na live (krok 5 wyżej) — konsola musi przełączyć się bez paniki; dopiero potem instalacja.
 2. WiFi: asocjacja + `iperf3` (oczekiwane ~100–200 Mbps na ac — to norma, nie bug).
 3. Pełny przebieg instalatora wg [LIVE-TEST.md](LIVE-TEST.md) (§2 pętla, §3 watch-list).
 4. Po instalacji: przeczytaj `/root/POST-INSTALL-NOTES.txt` (suspend/backlight/touchpad/WiFi
