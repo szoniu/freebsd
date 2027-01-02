@@ -12,7 +12,7 @@ export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" DATA_DIR="${SCRIPT_DIR}/
 T="$(mktemp -d "${TMPDIR:-/tmp}/x11.XXXXXX")"
 trap 'rm -rf "${T}"' EXIT
 export LOG_FILE="${T}/test.log"; : > "${LOG_FILE}"
-for m in constants logging utils desktop; do source "${LIB_DIR}/${m}.sh"; done
+for m in constants logging utils bsdinstall desktop; do source "${LIB_DIR}/${m}.sh"; done
 
 PASS=0 FAIL=0
 assert_eq() {
@@ -24,7 +24,7 @@ assert_eq() {
 chroot_sh() { sed "s#/usr/local#${R}/usr/local#g; s#sysrc #echo #g" <<< "$1" | sh >> "${R}/rc"; }
 chroot_pkg() { :; }; chroot_devfs_rule_add() { :; }; try() { shift; "$@"; }
 _quirk_note_init() { :; }; _quirk_note_append() { cat >> "${R}/notes"; }
-_efi=yes; is_efi() { [[ "${_efi}" == yes ]]; }
+sysctl() { echo "${_medium}"; }; _medium=UEFI BOOT_TYPE=auto      # how the medium was started, and what the new system is for
 _install() { # <desktop> <display manager> <keymap> <gpu>
     R=$(mktemp -d "${T}/system.XXXXXX"); X="${R}/usr/local/etc/X11/xorg.conf.d"; : > "${R}/rc"; : > "${R}/notes"
     ( export DESKTOP_TYPE="$1" DISPLAY_MANAGER="$2" KEYMAP="$3" GPU_VENDOR="$4" USERNAME=""; desktop_install ) >/dev/null 2>&1 || echo "failed"
@@ -56,7 +56,10 @@ assert_eq "no driver, as chosen: Xorg is told to use the framebuffer" "yes" "$(g
 assert_eq "…and the notes say to delete it when there is a driver" "yes" "$(grep -q '20-scfb.conf' "${R}/notes" && echo yes || echo no)"
 _install xfce lightdm us.kbd unknown; assert_eq "a card nobody knows: the same" "yes" "$(_has 20-scfb.conf)"
 for g in intel amd nvidia; do _install xfce lightdm us.kbd "${g}"; assert_eq "${g} has a driver, the file would take it away" "no" "$(_has 20-scfb.conf)"; done
-_efi=no; _install xfce lightdm us.kbd none; assert_eq "BIOS: there is no such framebuffer, Xorg takes vesa" "no" "$(_has 20-scfb.conf)"; _efi=yes
+_medium=BIOS; _install xfce lightdm us.kbd none; assert_eq "BIOS: there is no such framebuffer, Xorg takes vesa" "no" "$(_has 20-scfb.conf)"
+BOOT_TYPE=UEFI; _install xfce lightdm us.kbd none; assert_eq "the new system counts, not the medium: UEFI from a medium in BIOS mode" "yes" "$(_has 20-scfb.conf)"
+_medium=UEFI BOOT_TYPE=BIOS; _install xfce lightdm us.kbd none; assert_eq "…and BIOS from one in UEFI mode" "no" "$(_has 20-scfb.conf)"
+BOOT_TYPE="BIOS+UEFI"; _install xfce lightdm us.kbd none; assert_eq "for both: as this computer starts now" "yes" "$(_has 20-scfb.conf)"; BOOT_TYPE=auto
 _install niri none us.kbd none; assert_eq "no Xorg, no file" "no" "$(_has 20-scfb.conf)"
 
 echo; echo "Results: ${PASS} passed, ${FAIL} failed"

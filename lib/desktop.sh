@@ -276,7 +276,10 @@ XKB"
 # there it takes the driver vesa.
 _setup_x11_framebuffer() {
     case "${GPU_VENDOR:-unknown}" in none|unknown) ;; *) return 0 ;; esac
-    if ! is_efi; then return 0; fi
+    case "$(_boot_type)" in
+        BIOS)      return 0 ;;
+        BIOS+UEFI) if ! is_efi; then return 0; fi ;;
+    esac
     try "Setting Xorg to the framebuffer (no graphics driver)" chroot_sh 'mkdir -p /usr/local/etc/X11/xorg.conf.d
 cat > /usr/local/etc/X11/xorg.conf.d/20-scfb.conf <<"SCFB"
 # By the FreeBSD installer: this system has no graphics driver. Delete this file when it has.
