@@ -8,7 +8,7 @@
 # phase touch (docs/DAILY-DRIVER-AUDIT.md "Poprawki — instalator" #3/#4/#5/#7):
 #
 #   - powerd: adaptive CPU frequency scaling + deeper Cx idle states
-#   - suspend: S3 ONLY — FreeBSD has no s0ix/s2idle (targeted at 15.2), so we
+#   - suspend: S3 ONLY — FreeBSD has no s0ix/s2idle (15.2 neither), so we
 #     probe hw.acpi.supported_sleep_state ON THE LIVE SYSTEM (same hardware) and
 #     either wire the lid switch to S3 or leave a LOUD "no suspend" note
 #   - backlight: devfs.rules ruleset so the video group can write
@@ -177,7 +177,7 @@ _laptop_powerd() {
 }
 
 # _laptop_suspend — S3-or-nothing. FreeBSD has NO s0ix/s2idle (modern-standby
-# laptops often ship without S3; s2idle is targeted at 15.2). We probe the LIVE
+# laptops often ship without S3; s2idle is not in 15.2 either). We probe the LIVE
 # system's sysctl — the installer runs on the exact hardware being installed —
 # and only wire the lid switch when S3 is actually offered AND a desktop was
 # selected: on a headless install (DESKTOP_TYPE=none) a lid-triggered suspend
@@ -244,8 +244,8 @@ NOTE
 === Laptop — Suspend NOT AVAILABLE (no S3) ===
 
 hw.acpi.supported_sleep_state reports '${states:-none}' — no S3 (suspend to
-RAM). FreeBSD does NOT support s0ix/modern standby ("s2idle" support is in
-progress upstream, targeted around 15.2), so THIS MACHINE CANNOT SUSPEND:
+RAM). FreeBSD does NOT support s0ix/modern standby ("s2idle" is being worked
+on upstream, 15.2 does not have it), so THIS MACHINE CANNOT SUSPEND:
 closing the lid only blanks the screen; the battery keeps draining.
 
 Some firmwares hide S3 behind a BIOS switch — check Setup for a "Sleep State"

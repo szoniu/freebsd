@@ -240,7 +240,7 @@ _system_write_postinstall_notes() {
 
     local xdg_note=""
     if _de_is_wayland "${de}"; then
-        xdg_note="- Wayland session (${de}) starts from a tty login (no display manager). XDG_RUNTIME_DIR=/var/run/user/<uid> is created at login by pam_xdg (FreeBSD base) — the installer appends 'session optional pam_xdg.so' to /etc/pam.d/login when pam_xdg is present in base. Verify: grep pam_xdg /etc/pam.d/login — if missing (pam_xdg absent from this base), create the dir yourself before starting the compositor: mkdir -p /var/run/user/<uid>, chown it to your user, chmod 700 (e.g. from your shell profile)."
+        xdg_note="- Wayland session (${de}) starts from a tty login (no display manager). XDG_RUNTIME_DIR=/var/run/xdg/<user> is created at login by pam_xdg (FreeBSD base) — the installer appends 'session optional pam_xdg.so' to /etc/pam.d/login when pam_xdg is present in base. Verify: grep pam_xdg /etc/pam.d/login — if missing (pam_xdg absent from this base), create the dir yourself before starting the compositor: mkdir -p /var/run/user/<uid>, chown it to your user, chmod 700 (e.g. from your shell profile)."
     fi
 
     einfo "Writing /root/POST-INSTALL-NOTES.txt..."

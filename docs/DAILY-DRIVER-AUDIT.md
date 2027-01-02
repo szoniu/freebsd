@@ -20,7 +20,7 @@ którego FreeBSD nie ma → martwy lock screen, power menu i autostart.
 Rzeczy, które na FreeBSD **nie zadziałają w ogóle** (2026): mikrofon DMIC na laptopach
 z Intel SOF (brak sterownika DSP), Bluetooth na AX201 (w praktyce brak; BT audio martwe
 w ogóle), Thunderbolt 4/USB4 (docki TB — nie; USB-C+DP alt-mode — tak), Wi-Fi 6/ax
-(iwlwifi = max 802.11ac ~100–200 Mbps), s0ix/s2idle suspend (celowane w 15.2), hibernacja,
+(iwlwifi = max 802.11ac ~100–200 Mbps), s0ix/s2idle suspend (nie ma go także w 15.2), hibernacja,
 COSMIC (w portach tylko goły `cosmic-comp` bez sesji/panelu — nie da się złożyć DE),
 sandboxing wbudowany w Claude Code (Linux namespaces).
 
@@ -47,7 +47,7 @@ w `homelab/inventory/hardware/`.
   `compat.linuxkpi.iwlwifi_11n_disable="0"` + `compat.linuxkpi.iwlwifi_disable_11ac="0"`.
   Realnie ~100–200 Mbps. Po suspend trzeba zbounce'ować wlan0 (hook resume).
 - **Suspend**: BIOS ≥1.43 dodał opcję S3 („Linux"). Bez tego brak suspendu (FreeBSD nie ma
-  s0ix; s2idle „nearly complete", target 15.2, nie zdążyło do 15.1).
+  s0ix; s2idle miało być w 15.2 i nie weszło).
 - **Audio**: głośniki/jack przez legacy HDA (ALC287) — OpenBSD ogarnia (azalia), FreeBSD
   prawdopodobnie z device.hints; **mikrofon wewnętrzny = nigdy** (DMIC za SOF DSP).
 - **Touchpad**: I2C Windows Precision → wymaga `kld_list+="ig4 iichid"`; TrackPoint po PS/2
@@ -151,7 +151,7 @@ Priorytet malejąco:
    go nie emituje. Dodać (gate na `hw.acpi.battery.units>0`): `powerd_enable=YES` (lub powerdxx),
    `performance_cx_lowest=C2 economy_cx_lowest=Cmax`; suspend: sprawdzić `hw.acpi.supported_sleep_state`
    → jeśli S3: opt-in `hw.acpi.lid_switch_state=S3`; jeśli brak S3: **głośna notka** „suspend
-   niedostępny (s2idle ~15.2)".
+   niedostępny (s2idle nie ma także w 15.2)".
 4. **Backlight**: devfs.rules dające grupie video dostęp do `/dev/backlight/*` + bindy w skel.
 5. **Touchpad generic**: `kld_list+="ig4 iichid"` nie tylko dla Surface (dziś: lib/umpc.sh:290);
    `hw.psm.synaptics_support=1`; **moused włączać tylko dla DESKTOP_TYPE=none** (dubluje kursor

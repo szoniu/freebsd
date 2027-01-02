@@ -178,7 +178,7 @@ case " ${SLEEP_STATES} " in
         pass "S3 supported (${SLEEP_STATES}) — suspend works: acpiconf -s 3 (installer will wire the lid switch)"
         ;;
     *)
-        fail "No S3 in supported sleep states ('${SLEEP_STATES:-none}') — SUSPEND UNAVAILABLE (FreeBSD has no s0ix; s2idle targeted ~15.2). Check BIOS for a Sleep State option (ThinkPad: Config > Power > Sleep State = Linux, may need a BIOS update)"
+        fail "No S3 in supported sleep states ('${SLEEP_STATES:-none}') — SUSPEND UNAVAILABLE (FreeBSD has no s0ix; no s2idle in 15.2 either). Check BIOS for a Sleep State option (ThinkPad: Config > Power > Sleep State = Linux, may need a BIOS update)"
         ;;
 esac
 

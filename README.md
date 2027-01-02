@@ -21,7 +21,7 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 > - **wybrany dysk to nośnik, z którego działa,** albo nazwa w pliku ustawień nie jest nazwą całego dysku;
 > - **plik ustawień prosi o dual-boot** (`PARTITION_SCHEME` inny niż `auto`): ta wersja zawsze kasuje cały dysk;
 > - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia, chyba że dodasz `--erase <dysk>`;
-> - **wybierasz ZFS, na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (inne wydanie FreeBSD niż 15.1): nie wiadomo, którą partycję by sformatował. UFS tego nie dotyczy.
+> - **wybierasz ZFS, na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (inne wydanie FreeBSD niż 15.1 i 15.2): nie wiadomo, którą partycję by sformatował. UFS tego nie dotyczy.
 >
 > **System zainstalowany starszą wersją** ma wymianę po nazwie dysku (`grep swap /etc/fstab` pokazuje np. `/dev/nda0p3`). Zanim dołożysz drugi dysk, zamień wpis na etykietę: `gpart modify -i 3 -l wymiana-moj nda0`, potem w `/etc/fstab` `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`. Numer partycji sprawdź przez `gpart show -p`.
 > Po awarii używaj `--resume`: `--install` zaczyna od nowa.
@@ -41,12 +41,12 @@ Cztery rzeczy, które musisz załatwić PRZED włożeniem pendrive'a, bo przy ta
 
 ### 1. Przygotuj bootowalny pendrive (memstick)
 
-FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick, na którym brakuje miejsca. **Internet jest potrzebny także z pełnym:** nośnik 15.1 nie ma już `base.txz` i `kernel.txz` (baza leży na nim w pakietach, których ten instalator nie używa), więc instalator pobiera je z `download.freebsd.org`:
+FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick, na którym brakuje miejsca. **Internet jest potrzebny także z pełnym:** nośnik 15.1 i 15.2 nie ma już `base.txz` i `kernel.txz` (baza leży na nim w pakietach, których ten instalator nie używa), więc instalator pobiera je z `download.freebsd.org`:
 
 - Oficjalnie: https://www.freebsd.org/where/ → **Get FreeBSD** → **amd64**
-- Bezpośredni katalog (podstaw wersję na końcu ścieżki — `14.3/`, `15.0/`, `15.1/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
+- Bezpośredni katalog (podstaw wersję na końcu ścieżki — `15.2/`, `14.5/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
 
-Wybierz wydanie **15.1** — jedyne sprawdzone w terenie (ProBook 06.2026, X1 Titanium 08.2026). 14.x i 15.0 instalator powinien obsłużyć, ale nie był na nich testowany na nośniku (decyzja 02.11.2026, #14). Plik: `FreeBSD-15.1-RELEASE-amd64-memstick.img` (pełny memstick — mini-memstick nie ma miejsca na distsety, #23). Wersji nie musisz nigdzie podawać instalatorowi — `drm-kmod` sam dobiera sterownik pod uruchomiony kernel (14.x → `drm-61`, 15.0 → `drm-66`, **15.1 → `drm-612`**).
+Wybierz wydanie **15.2**: cała instalacja (ZFS i UFS) sprawdzona 02.01.2027 w maszynie wirtualnej z prawdziwego memsticka. Na sprzęcie instalator był dotąd na 15.1 (ProBook 06.2026, X1 Titanium 08.2026). 14.x powinien obsłużyć, ale nikt tego na nośniku nie próbował (decyzja 02.11.2026, #14); repozytoria nazywają się tam inaczej (`FreeBSD`, `FreeBSD-kmods`), więc przy `latest` zostałoby włączone także `quarterly`, a 15.0 nie ma już do pobrania. Plik: `FreeBSD-15.2-RELEASE-amd64-memstick.img` (pełny memstick; mini-memstick nie ma miejsca na distsety, #23). Wersji nie podajesz instalatorowi: `drm-kmod` bierze na 15.1 i 15.2 `drm-612`, a moduły jądra pochodzą z repozytorium zbudowanego dla tego wydania.
 
 #### Nagranie przez `dd` (Linux)
 
@@ -69,13 +69,13 @@ sudo umount /dev/sdX*    # podstaw swoje sdX; gwiazdka = wszystkie partycje
 **3. Zapisz obraz** (podstaw `sdX`; `conv=fsync` wymusza zrzut na dysk przed końcem):
 
 ```bash
-sudo dd if=FreeBSD-15.1-RELEASE-amd64-memstick.img of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=FreeBSD-15.2-RELEASE-amd64-memstick.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 Jeśli pobrałeś skompresowane `.img.xz`, rozpakuj w locie (bez rozpakowywania na dysk):
 
 ```bash
-xzcat FreeBSD-15.1-RELEASE-amd64-memstick.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+xzcat FreeBSD-15.2-RELEASE-amd64-memstick.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 **4. Dosynchronizuj i sprawdź.** `sync` opróżnia bufory; `lsblk` powinno teraz pokazać partycje FreeBSD na pendrive:
@@ -95,14 +95,14 @@ Zobaczysz partycje typu `efi` i `FreeBSD_Install` — wtedy pendrive jest gotowy
 - Wybierz **UEFI** (nie Legacy/CSM), chyba że celowo instalujesz w trybie BIOS.
 - **Snapdragon / ARM64** (Surface Pro 11. gen, Laptop 7. gen): instalator wykryje i **ODMÓWI** — jest tylko amd64.
 
-W menu bootloadera FreeBSD **nie wciskaj nic** — pozwól odliczyć (opcja 1, Multi-user/Install). Gdy pojawi się menu instalatora `[ Install ] [ Shell ] [ Live CD ]`, wybierz **`Shell`** — to właściwy live shell (`#`), w którym robisz bootstrap (krok 4).
+W menu bootloadera FreeBSD **nie wciskaj nic** — pozwól odliczyć (opcja 1, Multi-user/Install). Gdy pojawi się menu instalatora `[ Install ] [ Shell ] [ Live System ]`, wybierz **`Shell`** — to właściwy live shell (`#`), w którym robisz bootstrap (krok 4).
 
 > **„Gdzie jestem?" — nie pomyl promptów.** Jeśli zobaczysz `OK`, to **NIE** live shell, tylko prompt **loadera** (forth) — wpadasz w niego, wybierając „Escape to loader prompt"; uniksowe komendy dają tam „unknown command". Wpisz **`boot`**, żeby dokończyć start, potem wybierz `Shell`.
 >
 > | Prompt | Gdzie jesteś | Co zrobić |
 > |---|---|---|
 > | `OK` | loader (forth), przed startem OS | `boot` |
-> | menu `[Install] [Shell] [Live CD]` | bsdinstall | wybierz `Shell` |
+> | menu `[Install] [Shell] [Live System]` | bsdinstall | wybierz `Shell` |
 > | `#` | live shell (root) | tu robisz bootstrap (krok 4) |
 
 ### 3. Połącz się z internetem — KABLEM
@@ -142,11 +142,14 @@ Z maszyny dev: `ssh root@<IP-targetu>`. **Odpalaj instalator w `tmux`** (doinsta
 Live media FreeBSD ma root **tylko do odczytu**, tylko `/bin/sh` (ash, *nie* bash), `pkg` niezbootstrapowany i pusty/RO `/usr/local`. Trzeba położyć zapisywalną nakładkę i zbootstrapować warstwę shell:
 
 ```sh
-# 1) /usr/local i /tmp zapisywalne (media RO), ZACHOWUJĄC resolv.conf:
+# 0) Nośnik do zapisu: bez tego pakiet git się nie zainstaluje (zakłada konto w /etc):
+mount -uw /
+
+# 1) Większe /usr/local i /tmp, ZACHOWUJĄC resolv.conf (leży w /tmp):
 mount -t tmpfs -o size=1g tmpfs /usr/local
-mkdir -p /tmp.bak && cp -a /tmp/. /tmp.bak/
+mkdir -p /usr/local/tmp.bak && cp -a /tmp/. /usr/local/tmp.bak/
 mount -t tmpfs -o size=512m tmpfs /tmp
-cp -a /tmp.bak/. /tmp/
+cp -a /usr/local/tmp.bak/. /tmp/ && rm -rf /usr/local/tmp.bak
 
 # 2) DNS:
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
@@ -168,7 +171,8 @@ git clone https://github.com/szoniu/freebsd.git /tmp/installer
 
 Pułapki:
 
-- **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`**, jeśli nie skopiujesz go z powrotem — krok 1 to robi. Gdy DNS padnie później, po prostu dodaj linię nameserver ponownie.
+- **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`** (`/etc/resolv.conf` to dowiązanie do `/tmp/bsdinstall_etc/`), jeśli nie skopiujesz go z powrotem — krok 1 to robi. Bez kopii `pkg` kończy się na „Transient resolver failure”. Ratunek: `umount /tmp` i krok 1 jeszcze raz.
+- **`pkg install` mówi „PRE-INSTALL script failed” i nie ma `git`:** pominięty krok 0. `mount -uw /`, potem `pkg install -y git`. Same „POST-INSTALL script failed” z „indexinfo: not found” nic nie psują (spis stron `info`).
 - **`/var` na live media to ciasny tmpfs**, a `pkg` domyślnie pisze tam katalog repo (`/var/db/pkg`) i cache (`/var/cache/pkg`). Duży katalog binarnego repo (zwł. 15.x) go przepełnia → `pkg: ... database or disk is full`. Krok 3 przekierowuje `PKG_DBDIR`/`PKG_CACHEDIR` na większy tmpfs (`/usr/local`). Te zmienne dotyczą TYLKO bootstrapu live — instalator odcina je w nowym systemie (`chroot_pkg` i skrypt dla `bsdinstall`), więc baza pakietów targetu zawsze ląduje w jego `/var/db/pkg`.
 - `bash`/`gum`/`git` lądują w **`/usr/local/bin`**, nie `/bin` — dlatego każdy skrypt ma shebang `#!/usr/bin/env bash`. Plików `lib/*.sh` nie uruchamiaj wprost; są *source'owane*.
 - Konsola vt(4) renderuje 16 kolorów; `gum` degraduje się łagodnie, ale wymaga **locale UTF-8** (krok 4).
@@ -197,7 +201,7 @@ bash /tmp/installer/install.sh
 
 (Przez SSH: najpierw `tmux`, w nim instalator — patrz §3b. Po zerwanej sesji: `tmux attach`; po padzie instalatora: `bash /tmp/installer/install.sh --resume`.)
 
-Wizard poprowadzi Cię przez ekrany: sprzęt → dysk → system plików (ZFS/UFS) → swap → sieć → locale → GPU → **desktop** → user → dodatki → **summary**. Nic nie jest zapisywane na dysk aż do summary — instalacja rusza dopiero po wpisaniu `YES` i odliczeniu. Przy wyborze desktopu przeczytaj caveaty FreeBSD w tabeli [Menu desktopów](#menu-desktopów) (najważniejszy: **KDE = sesja X11**, nie Wayland).
+Wizard poprowadzi Cię przez ekrany: sprzęt → dysk → system plików (ZFS/UFS) → swap → sieć → locale → GPU → **desktop** → user → dodatki → **summary**. Nic nie jest zapisywane na dysk aż do summary — instalacja rusza dopiero po wpisaniu `YES` i odliczeniu. Przy wyborze desktopu przeczytaj caveaty FreeBSD w tabeli [Menu desktopów](#menu-desktopów) (najważniejszy: **KDE z SDDM = tylko sesja X11**).
 
 Wszystkie tryby uruchomienia:
 
@@ -226,7 +230,7 @@ Kolejność nieprzypadkowa — najpierw notatki, potem sieć, potem desktop:
    ```
    `iwlwifi` = **802.11 a/b/g/n/ac od 14.3** (LinuxKPI); ax/Wi-Fi 6 w toku (FreeBSD Foundation, 2026) — realnie ~100–200 Mbps, to norma, nie usterka. **Realtek/Atheros**: wykryte, ale nie auto-skonfigurowane (nazwa modułu niejednoznaczna: rtw88 vs rtw89, ath vs ath10k) — przepis masz w POST-INSTALL-NOTES.
 3. **Sieć przewodowa działa od razu** — instalator wpisał `ifconfig_DEFAULT="DHCP"`, więc dowolny interfejs Ethernet bez własnego configu dostaje DHCP. Doraźnie: `doas dhclient <iface>`.
-4. **KDE: w SDDM wybierz sesję „Plasma (X11)"**, nie Wayland — sesja Wayland z SDDM na FreeBSD nie wstaje (szczegóły i obejście z tty: nota pod [Menu desktopów](#menu-desktopów)). **Aplet sieci Plasmy bywa „ślepy"** i pokazuje *brak sieci*, bo FreeBSD nie używa NetworkManagera — sieć stoi na `rc.conf`. To kosmetyka: łączność weryfikuj przez `ping`, WiFi konfiguruj przez `wpa_supplicant`/`rc.conf`, nie przez ikonkę.
+4. **KDE: ekran logowania to `ly`** na konsoli tekstowej. Przyjmuje tylko znaki ASCII, więc hasło bez polskich liter. Strzałkami wybierz sesję „Plasma (X11)” albo „Plasma (Wayland)”; gdy Wayland nie wstanie, X11 jest pewniejszy. SDDM instaluje się tylko z `DISPLAY_MANAGER='sddm'` w pliku ustawień i wtedy działa wyłącznie X11 (nota pod [Menu desktopów](#menu-desktopów)). **Aplet sieci Plasmy bywa „ślepy”** i pokazuje *brak sieci*, bo FreeBSD nie używa NetworkManagera: łączność sprawdzaj przez `ping`, Wi-Fi ustawiaj przez `wpa_supplicant`/`rc.conf`.
 5. **ZFS: masz już baseline** — instalator utworzył boot environment `freebsd-install-baseline` (powrót do stanu świeżej instalacji = `bectl activate freebsd-install-baseline` + reboot). Przed każdą większą zmianą systemu rób własny: `bectl create <nazwa>` — patrz [Boot environments](#boot-environments-zfs-rollback-jako-feature).
 6. **(Opcjonalnie) dotfiles:** `git clone https://github.com/szoniu/dotfiles.git ~/dotfiles && cd ~/dotfiles && ./bootstrap.sh` — wizard ma pełną gałąź FreeBSD (pkg), łącznie z Claude Code przez Linuxulator i przewodnikiem aktualizacji 14.x→15.x.
 
@@ -237,7 +241,7 @@ Ekran desktopu oferuje jeden wybór (radiolist). Caveat FreeBSD jest pokazany in
 | Wybór | Stack | Caveat FreeBSD |
 |---|---|---|
 | **none** | Serwer, bez GUI — sama baza, login tty | Nic graficznego. |
-| **KDE Plasma** | `kde` / `plasma6-plasma` + **SDDM** | **Wybierz `startplasma-x11` (X11)** — stabilna ścieżka 2026. **Sesja Wayland z SDDM jest na FreeBSD zepsuta** (znany bug, nie regresja wersji — patrz nota niżej). Zepsute też pod VirtualBox. |
+| **KDE Plasma** | `kde` + **ly** | Sesje X11 i Wayland. Z SDDM działa tylko **Plasma (X11)** (nota niżej). Zepsute pod VirtualBox. |
 | **GNOME** | `gnome` / `gnome-lite` + **GDM** (bundled) | Wymaga `proc /proc procfs rw 0 0` w fstab. |
 | **Xfce** | `xfce4` + **LightDM** | Lekki, niezawodny. |
 | **MATE** | `mate` / `mate-base` + **LightDM** | Tradycyjny, niezawodny; potrzebuje procfs w fstab. |
@@ -250,7 +254,11 @@ Ekran desktopu oferuje jeden wybór (radiolist). Caveat FreeBSD jest pokazany in
 
 Każdy profil graficzny ciągnie `xorg`/`wayland` + `drm-kmod` i włącza `dbus`. **`moused` jest włączany tylko przy instalacji bez desktopu (`none`)** — pod libinput/Waylandem rysowałby drugi, rozjechany kursor. Kompozytory Wayland bez DM (sway/niri/Hyprland/Mango) dostają dodatkowo **`pam_xdg` w `/etc/pam.d/login`** (XDG_RUNTIME_DIR przy logowaniu z tty) oraz komplet userlandu sesji (foot, fuzzel, mako, grim+slurp, swaylock, swaybg, portale XDG per-kompozytor, xdg-user-dirs, fonty noto-basic+dejavu; niri dodatkowo xwayland-satellite). **PipeWire to usługa USER na FreeBSD** — nie ma `pipewire_enable` w `rc.conf`; startuje per-user przez XDG autostart. `elogind` i `seatd` konfliktują, więc instalator standaryzuje na **`seatd`**.
 
-> **KDE Plasma Wayland na FreeBSD — używaj X11 (zweryfikowane na sprzęcie).** Logowanie w sesję **Plasma (Wayland) z SDDM zwykle nie wstaje** i wyrzuca do ekranu logowania. W logu (`~/.local/share/sddm/wayland-session.log`) widać `kwin_wayland_drm: No suitable DRM devices have been found` — kompozytor nie przejmuje GPU spod SDDM (z SDDM-a nie dostaje aktywnego VT/seatu). To **nie regresja 15.0→15.1**, tylko długoletni, ogólnofreebsdowy problem (KDE Community Wiki notuje „SDDM may be bugged" dla Waylanda; handbook trzyma Wayland jako eksperymentalny). Udokumentowana metoda startu to **z TTY**, nie z SDDM: na wolnej konsoli (`Ctrl+Alt+F3`) `export XDG_RUNTIME_DIR=/var/run/user/$(id -u); mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"`, potem `dbus-run-session startplasma-wayland` — i bywa niestabilne. Jeśli i tak chcesz Waylanda dla gestów touchpada, potrzebujesz: `seatd` (running, user w `video`) + `XDG_RUNTIME_DIR` przy logowaniu, które na FreeBSD daje **`pam_xdg`** wpięty do **`/usr/local/etc/pam.d/sddm`** (porty trzymają politykę PAM w `/usr/local/etc/pam.d/`, NIE w `/etc/pam.d/`: `echo 'session optional pam_xdg.so' >> /usr/local/etc/pam.d/sddm`). Pragmatyczna alternatywa: **zostań na X11** i gesty 3-palcowe zrób przez `libinput-gestures` mapujące swipe na `qdbus` zmianę pulpitu.
+> **KDE Plasma Wayland i SDDM (zweryfikowane na sprzęcie).** Dlatego instalator bierze `ly`, który uruchamia sesję na tej samej konsoli. Logowanie w sesję **Plasma (Wayland) z SDDM zwykle nie wstaje** i wyrzuca do ekranu logowania. W logu (`~/.local/share/sddm/wayland-session.log`) widać `kwin_wayland_drm: No suitable DRM devices have been found` — kompozytor nie przejmuje GPU spod SDDM (z SDDM-a nie dostaje aktywnego VT/seatu). To **nie regresja 15.0→15.1**, tylko długoletni, ogólnofreebsdowy problem (KDE Community Wiki notuje „SDDM may be bugged" dla Waylanda; handbook trzyma Wayland jako eksperymentalny). Udokumentowana metoda startu to **z TTY**, nie z SDDM: na wolnej konsoli (`Ctrl+Alt+F3`) `export XDG_RUNTIME_DIR=/var/run/user/$(id -u); mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"`, potem `dbus-run-session startplasma-wayland` — i bywa niestabilne. Jeśli i tak chcesz Waylanda dla gestów touchpada, potrzebujesz: `seatd` (running, user w `video`) + `XDG_RUNTIME_DIR` przy logowaniu, które na FreeBSD daje **`pam_xdg`** wpięty do **`/usr/local/etc/pam.d/sddm`** (porty trzymają politykę PAM w `/usr/local/etc/pam.d/`, NIE w `/etc/pam.d/`: `echo 'session optional pam_xdg.so' >> /usr/local/etc/pam.d/sddm`). Pragmatyczna alternatywa: **zostań na X11** i gesty 3-palcowe zrób przez `libinput-gestures` mapujące swipe na `qdbus` zmianę pulpitu.
+
+> **Pulpitu nie ma dziś w gałęzi pakietów?** To się zdarza: 02.01.2027 w `latest` nie było `kde` ani `gnome`, a w `quarterly` nie było `lxqt`. Kreator pyta repozytorium po wyborze gałęzi i mówi, która go ma; `--install` sprawdza to samo przed skasowaniem dysku.
+
+> **Klawiatura ekranu logowania** jest taka jak konsoli dla map z listy kreatora; dla mapy wpisanej ręcznie zostaje amerykańska, a przepis jest w `/root/POST-INSTALL-NOTES.txt` (`/usr/local/etc/X11/xorg.conf.d/00-keyboard.conf`, dla SDDM także `sddm_xkb_layout` w `rc.conf`). Kompozytory Wayland mają własne ustawienie układu. **Bez sterownika grafiki** (GPU „none” albo nierozpoznane) X11 rysuje w buforze UEFI przez `20-scfb.conf`; usuń ten plik, gdy sterownik zacznie działać.
 
 > **COSMIC** (System76) jeszcze **NIE** w menu: w portach jest tylko `cosmic-comp` (sam kompozytor), brak `cosmic-session`/panelu/greetera → nie daje używalnej sesji. Dodanie zaplanowane, gdy pełna sesja trafi do binarnego pkg (TODO w `docs/DESIGN.md` §4).
 >
@@ -261,7 +269,7 @@ Każdy profil graficzny ciągnie `xorg`/`wayland` + `drm-kmod` i włącza `dbus`
 Gdy `hw.acpi.battery.units > 0`, po quirkach urządzeń odpala się dedykowana faza konfigurująca system pod laptopa:
 
 - **Zarządzanie energią:** `powerd_enable=YES` (adaptive na baterii, hiadaptive na AC) + `performance_cx_lowest=C2` / `economy_cx_lowest=Cmax`.
-- **Suspend / klapa:** jeśli firmware wspiera **S3** (`hw.acpi.supported_sleep_state`) i instalujesz desktop → `hw.acpi.lid_switch_state=S3` (zamknięcie klapy usypia) + `devfs.conf` daje grupie `operator` dostęp do `/dev/acpi`, żeby power-menu robiło `acpiconf -s 3` bez roota. **Brak S3 = głośna notka** — nowe laptopy (s0ix-only) nie mają suspendu na FreeBSD do czasu wejścia s2idle (~15.2); na ThinkPadach sprawdź w BIOS `Sleep State = "Linux"`. Przy `DESKTOP_TYPE=none` (laptop-serwer) klapa NIE usypia.
+- **Suspend / klapa:** jeśli firmware wspiera **S3** (`hw.acpi.supported_sleep_state`) i instalujesz desktop → `hw.acpi.lid_switch_state=S3` (zamknięcie klapy usypia) + `devfs.conf` daje grupie `operator` dostęp do `/dev/acpi`, żeby power-menu robiło `acpiconf -s 3` bez roota. **Brak S3 = głośna notka** — nowe laptopy (s0ix-only) nie mają suspendu na FreeBSD (s2idle nie ma także w 15.2); na ThinkPadach sprawdź w BIOS `Sleep State = "Linux"`. Przy `DESKTOP_TYPE=none` (laptop-serwer) klapa NIE usypia.
 - **Touchpad:** `kld_list+="ig4 iichid"` (HID-over-I2C — warunek pełnego multitoucha/gestów) + `hw.psm.synaptics_support=1` dla touchpadów PS/2.
 - **Backlight:** reguła devfs dająca grupie `video` dostęp do `/dev/backlight/*` — klawisze jasności działają z sesji usera (`backlight(8)`).
 - **ThinkPad:** wykrycie po SMBIOS → `kld_list+=acpi_ibm` (hotkeys, wentylator, LED).
