@@ -389,6 +389,10 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **Noctalia is not in this installer** (decided 31.12.2026: version 5 is another program, version 4 needs a quickshell of
   its own). An option this version does not know, from an old preset or config, is skipped: a warning, and a window from
   `say_dropped_options` when somebody is there.
+- **A desktop is not in every package branch every day** (02.01.2027, FreeBSD 15: no kde and gnome in latest, no lxqt in
+  quarterly). `desktop_missing_in` reads the catalogue of the branch: the wizard asks it, and `preflight` before the disk is
+  erased. With a base system there the phase asks (`_offer_other_branch`) and changes the branch in the new system, because
+  `PKG_BRANCH` gets there with bsdinstall only. Hyprland never stops an installation.
 - **gum splits `--selected` on commas** — escape them as `\,`.
 - **gum is unpacked into a new `mktemp -d` directory in every run** and deleted by `remove_bundled_gum` in the exit trap.
   Never a fixed path under `/tmp`: root would run what another user put there. The shell function `gum()` calls it,
@@ -471,6 +475,7 @@ bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, i
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)
 bash tests/test_pkg_branch.sh    # pkg repo branch: ${ABI} verbatim, BOTH repos, before bootstrap, preset injection
+bash tests/test_desktop_branch.sh # the desktop is in the chosen branch before the disk is erased, and when it goes on
 bash tests/shellcheck.sh         # Static analysis (needs shellcheck)
 ```
 

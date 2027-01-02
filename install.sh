@@ -231,6 +231,8 @@ preflight_checks() {
             if [[ "${FORCE}" == "1" ]]; then ewarn "Missing deps (forced)"
             else die "Missing dependencies"; fi
         fi
+        # With a base system there already, the phase asks (_offer_other_branch)
+        if [[ "${_KEEP_DISK:-0}" != "1" ]] && ! checkpoint_reached "bsdinstall"; then desktop_has_to_be_there; fi
     fi
     einfo "Preflight checks passed"
 }

@@ -27,21 +27,54 @@ screen_pkg_branch_config() {
         fi
     fi
 
-    local on_quarterly="off" on_latest="off"
-    case "${current}" in
-        latest) on_latest="on" ;;
-        *)      on_quarterly="on" ;;
-    esac
+    local choice missing other there
+    while true; do
+        local on_quarterly="off" on_latest="off"
+        case "${current}" in
+            latest) on_latest="on" ;;
+            *)      on_quarterly="on" ;;
+        esac
 
-    local choice
-    choice=$(dialog_radiolist "Package Branch" \
-        "latest"    "Rolling, rebuilt from ports HEAD (recommended for a desktop)" "${on_latest}" \
-        "quarterly" "Cut every 3 months, fixes only (recommended for a server)"    "${on_quarterly}") \
-        || return "${TUI_BACK}"
+        choice=$(dialog_radiolist "Package Branch" \
+            "latest"    "Rolling, rebuilt from ports HEAD (recommended for a desktop)" "${on_latest}" \
+            "quarterly" "Cut every 3 months, fixes only (recommended for a server)"    "${on_quarterly}") \
+            || return "${TUI_BACK}"
 
-    if [[ -z "${choice}" ]]; then
-        return "${TUI_BACK}"
-    fi
+        if [[ -z "${choice}" ]]; then
+            return "${TUI_BACK}"
+        fi
+
+        # Not every branch has every desktop every day (desktop_missing_in). Said here and not
+        # after the disk is erased.
+        if [[ "${DESKTOP_TYPE:-none}" == "none" ]]; then break; fi
+        dialog_infobox "Package Branch" "Looking for ${DESKTOP_TYPE} in the branch ${choice}..." || true
+        missing=$(desktop_missing_in "${choice}") || missing=""
+        if [[ -z "${missing}" ]]; then break; fi
+        other=$(_other_branch "${choice}")
+        local about_other="does not have all of it either"
+        if ! there=$(desktop_missing_in "${other}"); then
+            about_other="could not be asked"
+        elif [[ -z "${there}" ]]; then
+            # Where the check before the disk is erased lets it through, the choice stays with the person
+            if [[ "${DESKTOP_TYPE}" == "hyprland" || "${FORCE:-0}" == "1" ]]; then
+                local keep="without it, to be built from ports" rc=0
+                if [[ "${DESKTOP_TYPE}" != "hyprland" ]]; then keep="and the installation stops at the desktop, if it is not there by then"; fi
+                dialog_yesno "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it. Take ${other}?\n\n(No keeps ${choice}, ${keep}.)" || rc=$?
+                case ${rc} in
+                    0) choice="${other}"; break ;;
+                    1) break ;;
+                    *) current="${other}"; continue ;;      # Esc is no answer
+                esac
+            fi
+            dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it, take that one." || true
+            current="${other}"
+            continue
+        fi
+        local then_what="Go back and choose another desktop, or the installation will stop before it changes anything."
+        if [[ "${DESKTOP_TYPE}" == "hyprland" ]]; then then_what="Everything else is installed, and it can be built from ports later."; fi
+        dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} ${about_other}. ${then_what}" || true
+        break
+    done
 
     PKG_BRANCH="${choice}"
     export PKG_BRANCH
