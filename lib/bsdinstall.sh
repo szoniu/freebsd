@@ -169,13 +169,17 @@ _emit_partition_step() {
     # Next to an encrypted root a swap in the clear would give away what is in memory, its key included
     if [[ "${GELI_ROOT:-0}" == "1" || "${SWAP_ENCRYPTION:-0}" == "1" ]]; then swap_eli=1; fi
     # All of them, or one that is left in the environment would count
+    printf 'OWN_BOOT=%q\n' "$(_boot_type)"
     printf 'OWN_DEV=/dev UFS_STEP="" OWN_ID=%s OWN_DISK=%q OWN_SWAP_ELI=%s OWN_ZFSBOOT=%q OWN_PASSFILE=%q\n' \
         "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" "${TARGET_DISK#/dev/}" "${swap_eli}" "${ZFSBOOT_PROG}" "${_GELI_PASSFILE}"
     cat <<'STEP'
 bsdinstall() {
 	case "$1" in
 	zfsboot)      own_zfsboot ;;
-	scriptedpart) ${UFS_STEP:-command bsdinstall} "$@" ;;
+	scriptedpart) ${UFS_STEP:-ufs_plain_part} "$@" ;;
+	# ZFS for BIOS alone has no ESP, so the fstab has no mount point in it, and "umount -a" with
+	# an empty list ends with 1: the finished system passed for a failed installation
+	umount)       command bsdinstall "$@" || own_nothing_mounted; return ;;
 	*)            command bsdinstall "$@"; return ;;
 	esac
 	own_names
@@ -200,6 +204,29 @@ own_zfsboot() {
 	return $own_rc
 }
 # own_names - no name of a disk in the fstab
+ufs_plain_part() {
+	command bsdinstall "$@" || return
+	# partedit goes by what the medium itself was started with. In UEFI mode it writes no boot
+	# code for BIOS; in BIOS mode it leaves the ESP out of the fstab, and bootconfig puts the
+	# loader only on one that is in there. Neither disk started, and nothing said so before.
+	case "$OWN_BOOT" in
+	*BIOS*)
+		i=$(own_part_of freebsd-boot); [ -n "$i" ] || return
+		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i "$i" "$OWN_DISK" || return ;;
+	esac
+	case "$OWN_BOOT" in
+	*UEFI*)
+		if ! awk '$2 == "/boot/efi" { found = 1 } END { exit !found }' "$PATH_FSTAB"; then
+			i=$(own_part_of efi); [ -n "$i" ] || return
+			newfs_msdos -F 32 -c 1 -L EFISYS "/dev/${OWN_DISK}p$i" || return
+			printf '/dev/%sp%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$OWN_DISK" "$i" >> "$PATH_FSTAB"
+		fi ;;
+	esac
+}
+own_nothing_mounted() {
+	[ "$(awk '$2 ~ "^/" { n++ } END { print n + 0 }' "$PATH_FSTAB")" = 0 ] || return 1
+}
+own_part_of() { gpart show "$OWN_DISK" | awk -v t="$1" '$4 == t { print $3; exit }'; }
 own_names() {
 	for dev in $(awk -v d="/dev/${OWN_DISK}p" 'index($1, d) == 1 { print $1 }' "$PATH_FSTAB"); do
 		part=${dev#/dev/} eli=""
@@ -524,9 +551,12 @@ _loader_set() {
 	_f=/boot/loader.conf
 	_e=\$(printf '%s' "\$1" | sed 's/\\./\\\\./g')
 	touch "\$_f"
-	grep -v "^\${_e}=" "\$_f" > "\$_f.new" 2>/dev/null || true
-	printf '%s="%s"\\n' "\$1" "\$2" >> "\$_f.new"
-	mv "\$_f.new" "\$_f"
+	_n=\$(grep -vc "^\${_e}=" "\$_f" || true)
+	case "\$_n" in ''|*[!0-9]*) return 1 ;; esac
+	{ grep -v "^\${_e}=" "\$_f" || true; printf '%s="%s"\\n' "\$1" "\$2"; } > "\$_f.new"
+	# A full disk: half of it would be without the line that opens an encrypted one
+	# Asked this way round: when wc says nothing, the old one stays
+	if [ "\$(wc -l < "\$_f.new")" -eq \$((_n + 1)) ]; then mv "\$_f.new" "\$_f"; else rm -f "\$_f.new"; return 1; fi
 }
 $( [[ "${FS_PROFILE}" == "zfs" ]] && echo 'sysrc -f /boot/loader.conf zfs_load=YES' )
 $( [[ -n "${ARC_MAX_BYTES:-}" ]] && echo "_loader_set vfs.zfs.arc_max ${ARC_MAX_BYTES}" )

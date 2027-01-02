@@ -51,35 +51,6 @@ assert_eq "Checkpoint dir removed" "false" "$([[ -d "${CHECKPOINT_DIR}" ]] && ec
 assert_eq "checkpoint_reached false after clear" "false" "$(checkpoint_reached "test_phase" && echo true || echo false)"
 
 echo ""
-echo "=== Test: checkpoint_validate — preflight always re-runs ==="
-
-checkpoint_set "preflight"
-assert_eq "preflight validates false (always re-run)" "false" "$(checkpoint_validate "preflight" && echo true || echo false)"
-
-echo ""
-echo "=== Test: checkpoint_validate — rootfs_extract (check for xbps-install) ==="
-
-# Without xbps-install binary → invalid
-assert_eq "rootfs_extract invalid without xbps-install" "false" "$(checkpoint_validate "rootfs_extract" && echo true || echo false)"
-
-# Create fake xbps-install
-mkdir -p "${MOUNTPOINT}/usr/bin"
-touch "${MOUNTPOINT}/usr/bin/xbps-install"
-assert_eq "rootfs_extract valid with xbps-install" "true" "$(checkpoint_validate "rootfs_extract" && echo true || echo false)"
-
-echo ""
-echo "=== Test: checkpoint_validate — xbps_preconfig (check for xbps.d/) ==="
-
-assert_eq "xbps_preconfig invalid without xbps.d" "false" "$(checkpoint_validate "xbps_preconfig" && echo true || echo false)"
-
-mkdir -p "${MOUNTPOINT}/etc/xbps.d"
-assert_eq "xbps_preconfig valid with xbps.d" "true" "$(checkpoint_validate "xbps_preconfig" && echo true || echo false)"
-
-echo ""
-echo "=== Test: checkpoint_validate — unknown checkpoints trusted ==="
-
-assert_eq "Unknown checkpoint trusted" "true" "$(checkpoint_validate "some_unknown_phase" && echo true || echo false)"
-
 echo ""
 echo "=== Test: checkpoint_migrate_to_target ==="
 

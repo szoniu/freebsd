@@ -46,6 +46,8 @@ screen_gpu_config() {
         nvidia)
             info_text+="NVIDIA: nvidia-driver + nvidia-modeset. No Wayland support;\n"
             info_text+="modeset is asserted via loader.conf hw.nvidiadrm.modeset=1.\n" ;;
+        none)
+            info_text+="No driver, as chosen: framebuffer only.\n" ;;
         *)
             info_text+="No supported GPU vendor detected — falling back to the\n"
             info_text+="drm-kmod metaport (framebuffer / generic KMS).\n" ;;
@@ -61,7 +63,7 @@ screen_gpu_config() {
         "amd"    "AMD — amdgpu (drm-kmod + firmware flavors)" "${on_amd}" \
         "intel"  "Intel — i915kms (drm-kmod)"                 "${on_intel}" \
         "nvidia" "NVIDIA — nvidia-driver (no Wayland)"        "${on_nvidia}" \
-        "none"   "None — generic drm-kmod / framebuffer"      "${on_none}") \
+        "none"   "None — no driver, framebuffer only"         "${on_none}") \
         || return "${TUI_BACK}"
 
     # Cancel/empty selection is treated as Back (wizard convention).

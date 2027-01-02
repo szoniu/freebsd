@@ -109,6 +109,9 @@ _gpu_driver_for() {
         nvidia)
             GPU_KMOD="nvidia-modeset"; DRM_PKG=""; GPU_DRIVER="nvidia-driver"
             GPU_FW_FLAVORS="" ;;
+        none)
+            GPU_KMOD=""; DRM_PKG=""; GPU_DRIVER="none"
+            GPU_FW_FLAVORS="" ;;
         *)
             GPU_KMOD=""; DRM_PKG="${DRM_KMOD_PKG}"; GPU_DRIVER="drm-kmod"
             GPU_FW_FLAVORS="" ;;
@@ -443,20 +446,72 @@ disk_is_blank() {
     done
 }
 
+# _plain — What a disk says about itself goes into windows that act on \n and on escape
+# sequences: a made-up name of a pool could rewrite the question whether to erase it
+_plain() { LC_ALL=C tr -cd 'A-Za-z0-9_./:!+(), -'; }
+
 # disk_description <disk> — Enough to tell it from the one next to it. For a window
 disk_description() {
     local info part type size seen=" " parts=""
     info=$(geom disk list "$1" 2>/dev/null || true)
     printf '/dev/%s  %s  %s\\nSerial number: %s\\n\\n' "$1" \
         "$(sed -n 's/.*Mediasize:[^(]*(\([^)]*\)).*/\1/p' <<< "${info}")" \
-        "$(sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' <<< "${info}")" \
-        "$(sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' <<< "${info}")"
+        "$(sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' <<< "${info}" | _plain)" \
+        "$(sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' <<< "${info}" | _plain)"
     while read -r part type size; do
         part=$(_real_part "${part}")
         if [[ -z "${part}" || "${seen}" == *" ${part} "* ]]; then continue; fi
         seen+="${part} " parts+="  ${part}  ${type}  ${size}\\n"
     done <<< "$(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3, $4, $NF }')"
-    printf '%s' "${parts:-  no partitions\\n}"
+    if [[ -z "${parts}" ]]; then
+        parts="  no partitions"
+        if ! disk_is_blank "$1"; then parts+=", but it is not empty$(_content_without_partitions "$1")"; fi
+        parts+="\\n"
+    fi
+    printf '%s%s' "${parts}" "$(_zfs_and_in_use "$1")"
+}
+
+# _content_without_partitions <disk> — " (ufs)", or nothing when nobody knows
+_content_without_partitions() {
+    local kind
+    kind=$(fstyp "/dev/$1" 2>/dev/null) || kind=""
+    if [[ -z "${kind}" ]]; then
+        case "$(dd if="/dev/$1" bs=1048576 count=1 2>/dev/null | head -c 1024 | LC_ALL=C tr -cd '[:print:]')" in
+            LUKS*)      kind="Linux, encrypted with LUKS" ;;
+            *LABELONE*) kind="Linux LVM" ;;
+        esac
+    fi
+    if [[ -n "${kind}" ]]; then printf ' (%s)' "$(_plain <<< "${kind}")"; fi
+}
+
+# _zfs_and_in_use <disk> — What the table of partitions does not say: a pool that has more
+# disks than this one and is lost without it, and what is open right now. For a window.
+_zfs_and_in_use() {
+    local TARGET_DISK="$1" part label pool others disks seen="|" text=""      # the functions below go by TARGET_DISK
+    for part in "$1" $(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
+        part=$(_real_part "${part}")
+        if [[ -z "${part}" ]]; then continue; fi
+        if [[ -e "${ELI_DIR}/${part}.eli" ]]; then part+=".eli"; text+="\\nIn use right now: the encrypted ${part%.eli} is open"; fi
+        label=$(zdb -l "/dev/${part}" 2>/dev/null) || continue
+        pool=$(awk -F"'" '$1 ~ /^ *name: $/ { print $2; exit }' <<< "${label}" | _plain)
+        if [[ -z "${pool}" || "${seen}" == *"|${pool}|"* ]]; then continue; fi      # _plain leaves no "|" in a name
+        seen+="${pool}|"
+        others=$(awk -F"'" '$1 ~ /^ *path: $/ { print $2 }' <<< "${label}")
+        # A name with a line feed in it can say anything here, and bash works out part[$(...)]:
+        # a made-up disk would run commands as root while it is being looked at. Numbers only,
+        # and the largest: the name comes first, and could say that there is one disk.
+        disks=$(awk '$1 == "vdev_children:" && $2 ~ /^[0-9]+$/ && length($2) < 10 && $2 + 0 > n { n = $2 + 0 } END { print n + 0 }' <<< "${label}")
+        if [[ ${disks} -gt 1 || "$(grep -c . <<< "${others}" || true)" -gt 1 ]]; then
+            text+="\\nThe ZFS pool ${pool} is on more disks than this one, and may be lost without it: $(paste -sd' ' - <<< "${others}" | _plain)"
+        fi
+    done
+    for pool in $(zpool list -H -o name 2>/dev/null || true); do
+        if _pool_uses_target "${pool}"; then text+="\\nIn use right now: the ZFS pool $(_plain <<< "${pool}")"; fi
+    done
+    while read -r part label; do
+        if [[ "${part}" == /dev/* ]] && _is_on_target "${part}"; then text+="\\nIn use right now: $(_plain <<< "${part}") is mounted at $(_plain <<< "${label}")"; fi
+    done <<< "$(mount -p 2>/dev/null | awk '{ print $1, $2 }')"
+    if [[ -n "${text}" ]]; then printf '%s\\n' "${text}"; fi
 }
 
 # detect_disks — populate AVAILABLE_DISKS: "device|size|model|transport"
@@ -474,9 +529,9 @@ detect_disks() {
         info=$(geom disk list "${d}" 2>/dev/null) || info=""
         bytes=$(printf '%s\n' "${info}" | awk '/Mediasize:/{print $2; exit}') || bytes=""
         human=$(printf '%s\n' "${info}" | sed -n 's/.*Mediasize:[^(]*(\([^)]*\)).*/\1/p' | head -1) || human=""
-        model=$(printf '%s\n' "${info}" | sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' | head -1) || model=""
+        model=$(printf '%s\n' "${info}" | sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' | head -1 | _plain) || model=""
         rot=$(printf '%s\n' "${info}" | awk '/rotationrate:/{print $2; exit}') || rot=""
-        [[ -z "${human}" && -n "${bytes}" ]] && human="$(( bytes / 1024 / 1024 / 1024 ))G"
+        if [[ -z "${human}" && "${bytes}" =~ ^[0-9]+$ ]]; then human="$(( bytes / 1024 / 1024 / 1024 ))G"; fi
         case "${d}" in
             nda*|nvd*) tran="nvme" ;;
             ada*)      tran="sata" ;;
@@ -491,16 +546,18 @@ detect_disks() {
     done
 
     export AVAILABLE_DISKS
-    [[ ${#AVAILABLE_DISKS[@]} -eq 0 ]] && ewarn "No suitable disks detected"
+    if [[ ${#AVAILABLE_DISKS[@]} -eq 0 ]]; then ewarn "No suitable disks detected"; fi
 }
 
 # get_disk_list_for_dialog — emit tag/description pairs for dialog_menu
 get_disk_list_for_dialog() {
-    local entry name size model tran
+    local entry name size model tran serial
     for entry in "${AVAILABLE_DISKS[@]}"; do
         IFS='|' read -r name size model tran <<< "${entry}"
+        serial=$(geom disk list "${name}" 2>/dev/null | sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' | head -1) || serial=""
         echo "/dev/${name}"
-        echo "${size} ${model} (${tran})"
+        # Two of the same model differ in nothing else
+        echo "$(_plain <<< "${size} ${model} (${tran})${serial:+  ${serial}}")"
     done
 }
 
@@ -549,7 +606,16 @@ detect_installed_oses() {
                 ms-basic-data)
                     [[ "${WINDOWS_DETECTED:-0}" == "1" ]] && DETECTED_OSES["/dev/${prov}"]="Windows (data)" ;;
                 ms-recovery)   DETECTED_OSES["/dev/${prov}"]="Windows (recovery)" ;;
-                linux-data)    DETECTED_OSES["/dev/${prov}"]="Linux"; LINUX_DETECTED=1 ;;
+                ntfs)          DETECTED_OSES["/dev/${prov}"]="Windows (NTFS)" ;;
+                # The second one: a root file system as systemd names it, with its architecture
+                linux-data|'!4f68bce3-e8cd-4db1-96e7-fbcaf984b709')
+                               DETECTED_OSES["/dev/${prov}"]="Linux"; LINUX_DETECTED=1 ;;
+                linux-lvm)     DETECTED_OSES["/dev/${prov}"]="Linux (LVM)"; LINUX_DETECTED=1 ;;
+                linux-raid)    DETECTED_OSES["/dev/${prov}"]="Linux (RAID)"; LINUX_DETECTED=1 ;;
+                '!ca7d7ccb-63ed-4c53-861c-1742536059cc')
+                               DETECTED_OSES["/dev/${prov}"]="Linux (encrypted)"; LINUX_DETECTED=1 ;;
+                apple-apfs|apple-hfs)
+                               DETECTED_OSES["/dev/${prov}"]="macOS" ;;
                 linux-swap)    DETECTED_OSES["/dev/${prov}"]="Linux (swap)" ;;
                 freebsd-zfs|freebsd-ufs|freebsd-boot)
                     DETECTED_OSES["/dev/${prov}"]="FreeBSD" ;;

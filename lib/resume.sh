@@ -261,15 +261,17 @@ _real_part() {
         if [[ "${part}" == *.eli ]]; then part="${part%.eli}"; eli=".eli"; fi
         if [[ "${part}" != */* ]]; then break; fi      # not gpt/zfs0
         if [[ "${n}" == 1 ]]; then labels=$(glabel status -s 2>/dev/null) || labels=""; fi
-        real=$(awk -v l="${part}" '$1 == l { print $3; exit }' <<< "${labels}")
+        # Not with -v: that would turn a backslash in the label into something else
+        real=$(l="${part}" awk '$1 == ENVIRON["l"] { print $3; exit }' <<< "${labels}")
         # diskid/DISK-<serial>p3: only the disk is on the list
         if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+|s[0-9]+[a-h]?)$ ]]; then
-            real=$(awk -v l="${BASH_REMATCH[1]}" '$1 == l { print $3; exit }' <<< "${labels}")
+            real=$(l="${BASH_REMATCH[1]}" awk '$1 == ENVIRON["l"] { print $3; exit }' <<< "${labels}")
             real="${real:+${real}${BASH_REMATCH[2]}}"
         fi
         part="${real}"
     done
-    if [[ -n "${part}" && "${part}" != */* ]]; then echo "${part}${eli}"; fi
+    # Only what can be the name of a device: it goes into windows, and behind /dev/
+    if [[ "${part}" =~ ^[A-Za-z0-9_.-]+$ ]]; then echo "${part}${eli}"; fi
 }
 
 # _other_pools — Imported, and not what this system runs from
@@ -284,7 +286,7 @@ _disk_of() {
     local part
     part=$(_real_part "$1")
     part="${part%.eli}"
-    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*$//' <<< "${part}"; fi
+    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*[a-h]\{0,1\}$//' <<< "${part}"; fi      # da0s2a as well
 }
 
 # _disk_of_pool <pool> — The disk its first device is on
@@ -317,16 +319,6 @@ _keep_copy() {
 remove_resume_copy() {
     if [[ -n "${_RESUME_COPY}" ]]; then rm -rf "${_RESUME_COPY}"; fi
     _RESUME_COPY=""
-}
-
-# is_own_dir <directory> — Made by root or by whoever runs this, and nobody else can write
-# to it. One of a fixed name in /tmp can be anybody's, and phases that are "done" are skipped.
-is_own_dir() {
-    local mode owner
-    [[ -d "$1" && ! -L "$1" ]] || return 1
-    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
-    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi
-    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]]
 }
 
 # --- --resume -----------------------------------------------------------------

@@ -56,6 +56,7 @@ printf '#!/bin/sh\ncat "${LABELS}"\n' > "${T}/bin/glabel"
 cat > "${T}/bin/zpool" <<'STUB'
 #!/bin/sh
 echo "zpool $*" >> "${CALLS}"
+if [ "$*" = "list -H -o name" ] && [ "$(cat "${POOL_ON}")" != none ]; then echo zroot; fi
 if [ "$1 $2" = "list -v" ]; then printf "zroot\t19G\n\t/dev/%s\t19G\n" "$(cat "${POOL_ON}")"; fi
 STUB
 # A disk of 20480 MiB and a half: zeros, and something in one of its MiB (the file "data")
@@ -71,6 +72,13 @@ cat > "${T}/bin/geom" <<'STUB'
 #!/bin/sh
 printf "Geom name: %s\n1. Name: %s\n   Mediasize: ${SIZE:-21475360768} (1.8T)\n   descr: Samsung SSD 990 PRO\n   ident: S-%s\n" "$3" "$3" "$3"
 STUB
+# zdb -l and fstyp as they answer on 15.1: the label of a partition is in the file labels-of-<name>
+cat > "${T}/bin/zdb" <<'STUB'
+#!/bin/sh
+cat "${T}/zfs-on-$(basename "$2")" 2>/dev/null || exit 1
+STUB
+printf '#!/bin/sh\ncase "$1" in /dev/*) ;; *) echo "fstyp: $1: No such file or directory" >&2; exit 1 ;; esac\ncat "${T}/fs-on-$(basename "$1")" 2>/dev/null\n' > "${T}/bin/fstyp"
+export T
 for _cmd in zfs umount swapoff swapinfo geli bsdinstall chroot reboot kenv pciconf; do
     # shellcheck disable=SC2016
     printf '#!/bin/sh\necho "%s $*" >> "${CALLS}"\n' "${_cmd}" > "${T}/bin/${_cmd}"
@@ -106,7 +114,11 @@ _medium() {
     printf '%s\n' "  msdosfs/EFISYS  N/A  da0s1" "  ufs/FreeBSD_Install  N/A  da0s2a" >> "${LABELS}"
     echo /dev/ufs/FreeBSD_Install > "${ROOT_IS}"
 }
-_reset() { rm -rf "${D}" "${G}" "${CHECKPOINT_DIR}"; mkdir -p "${D}" "${G}"; echo nda0p4 > "${POOL_ON}"; echo "  gpt/  N/A  -" > "${LABELS}"; }
+# _zfs_label <partition> <pool> <vdev_children> <path>... — of its own top-level vdev
+_zfs_label() {
+    local file="${T}/zfs-on-$1" path; { printf "LABEL 0 \n    name: '%s'\n    hostname: ''\n    vdev_children: %s\n    vdev_tree:\n        type: 'x'\n" "$2" "$3"; shift 3; for path; do printf "            path: '%s'\n" "${path}"; done; echo "    labels = 0 1 2 3 "; } > "${file}"
+}
+_reset() { rm -f "${T}"/zfs-on-* "${T}"/fs-on-*; rm -rf "${D}" "${G}" "${CHECKPOINT_DIR}"; mkdir -p "${D}" "${G}"; echo nda0p4 > "${POOL_ON}"; echo "  gpt/  N/A  -" > "${LABELS}"; }
 _freebsd() { _disk "$1" "$1p1" efi efiboot0 "$1p2" freebsd-boot gptboot0 "$1p3" freebsd-swap swap0 "$1p4" freebsd-zfs zfs0; }
 _windows() { _disk "$1" "$1p1" efi "EFI" "$1p2" ms-reserved - "$1p3" ms-basic-data "Basic"; }
 
@@ -292,6 +304,54 @@ _reset; _medium; _windows nda1
 assert_eq "YES in the summary counts for the disk shown there" "0 nda1" "$(CHOICE=nda1 ANSWER=YES _screen screen_summary 'TARGET_DISK=nda1' 'echo "${_ERASE_CONFIRMED}"')"
 assert_eq "…the window before it says which disk that is" "yes" "$(grep -q 'S-nda1.*nda1p3  ms-basic-data' "${T}/asked" && echo yes || echo no)"
 assert_eq "…anything else does not" "1 " "$(CHOICE=nda1 ANSWER=yes _screen screen_summary 'TARGET_DISK=nda1' 'echo "${_ERASE_CONFIRMED}"')"
+
+echo "=== What is on it ==="
+# _shown <disk> — the window before ERASE is typed
+_shown() { : > "${T}/asked"; CHOICE="$1" ANSWER="${ANSWER-ERASE}" _screen screen_disk_select "${2:-:}; detect_installed_oses" 'echo "${TARGET_DISK:-}"'; }
+_has() { grep -qE "$1" "${T}/asked" && echo yes || echo no; }
+_reset; _medium; _windows nda0; _disk nda1
+assert_eq "an empty disk next to Windows: no word ERASE" "0 nda1 no" "$(ANSWER='' _shown nda1) $(_has ERASE)"
+assert_eq "the disk of Windows: ERASE, and what is on it" "0 nda0 yes yes" "$(_shown nda0) $(_has ERASE) $(_has 'S-nda0.*nda0p3  ms-basic-data')"
+assert_eq "…without that word it is not taken" "1 " "$(ANSWER=yes _shown nda0)"
+_reset; _medium; _windows nda0; _disk nda1 nda1p1 linux-data -
+assert_eq "another disk with a system is named as one that stays" "0 nda1 yes" "$(_shown nda1 'AVAILABLE_DISKS+=("nda0|1T|x|nvme"); WINDOWS_DETECTED=1') $(_has 'not touched.*nda0p3: Windows')"
+_reset; _medium; mkdir -p "${D}/nda0"; echo 0 > "${D}/nda0/data"; _table nda0 MBR nda0s1 ntfs - nda0s2 linux-lvm - nda0s3 '!39' -
+assert_eq "Windows with an MBR, and LVM" "0 nda0 yes" "$(_shown nda0) $(_has 'nda0s1  ntfs.*nda0s2  linux-lvm.*nda0s3  !39')"
+_oses() { _screen detect_installed_oses "AVAILABLE_DISKS=('nda0|1T|x|nvme')" 'for p in "${!DETECTED_OSES[@]}"; do echo "${p#/dev/nda0}=${DETECTED_OSES[$p]}"; done | sort | paste -sd"," -'; }
+assert_eq "…the systems they are" "0 s1=Windows (NTFS),s2=Linux (LVM)" "$(CHOICE=nda0 _oses)"
+_reset; _medium; _disk nda0 nda0p1 apple-apfs - nda0p2 linux-raid - nda0p3 '!ca7d7ccb-63ed-4c53-861c-1742536059cc' - nda0p4 '!4f68bce3-e8cd-4db1-96e7-fbcaf984b709' - nda0p5 ms-reserved -
+assert_eq "macOS, RAID, LUKS, and a root as systemd names it" "0 p1=macOS,p2=Linux (RAID),p3=Linux (encrypted),p4=Linux" "$(CHOICE=nda0 _oses)"
+_reset; _medium; _disk nda0; echo 0 > "${D}/nda0/data"; echo ufs > "${T}/fs-on-nda0"
+assert_eq "no partitions, and still not empty: says so, and what it is" "0 nda0 yes" "$(_shown nda0) $(_has 'no partitions, but it is not empty [(]ufs[)]')"
+rm "${T}/fs-on-nda0"
+assert_eq "…or that nobody knows" "yes" "$(_shown nda0 >/dev/null; _has 'no partitions, but it is not empty.n')"
+_reset; _medium; _freebsd nda0; _disk nda1; echo none > "${POOL_ON}"; _zfs_label nda0p4 tank 1 /dev/nda0p4 /dev/nda1p4
+assert_eq "half of a mirror" "yes" "$(_shown nda0 >/dev/null; _has 'ZFS pool tank is on more disks than this one.*/dev/nda1p4')"
+_zfs_label nda0p4 tank 2 /dev/nda0p4
+assert_eq "one of two disks of a stripe" "yes" "$(_shown nda0 >/dev/null; _has 'ZFS pool tank is on more disks than this one')"
+_zfs_label nda0p4 tank 1 /dev/nda0p4
+assert_eq "the whole of a pool: nothing more to say" "no" "$(_shown nda0 >/dev/null; _has 'pool tank')"
+echo nda0p4 > "${POOL_ON}"
+assert_eq "in use right now" "yes" "$(_shown nda0 >/dev/null; _has 'In use right now: the ZFS pool zroot')"
+_zfs_label nda0p4 'ta\nnk\033[2J' 2 '/dev/x\nSerial number: S-other' $'/dev/y\e[1A'
+assert_eq "a disk cannot write into the window about it" "0 0 1" "$(_shown nda0 >/dev/null; grep -cE '[\]033|[\]nSerial number: S-other|[\]nnk' "${T}/asked") $(LC_ALL=C grep -c $'\e' "${T}/asked") $(grep -c 'ZFS pool tannk0332J is on more disks' "${T}/asked")"
+# As zdb prints a name with line feeds in it. "part" is a variable of the function that reads it
+printf "LABEL 0 \n    name: 'x\n    vdev_children: part[\$(touch\${IFS}${T}/pwned)]\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
+assert_eq "…nor run anything: what should be a number is one, or nothing" "0 nda0 no" "$(_shown nda0) $([[ -e "${T}/pwned" ]] && echo yes || echo no)"
+assert_eq "…and it cannot hide that the pool has more disks" "yes" "$(_has 'ZFS pool x is on more disks')"
+printf "LABEL 0 \n    name: 'y\n    vdev_children: 1\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
+assert_eq "…not with a number either" "yes" "$(_shown nda0 >/dev/null; _has 'ZFS pool y is on more disks')"
+_zfs_label nda0p4 'tank backup' 1 /dev/nda0p4; _zfs_label nda0p3 tank 2 /dev/nda0p3
+assert_eq "…nor the one of another pool, with a name that has the other in it" "yes" "$(_zfs_label nda0p1 'my tank backup' 1 /dev/nda0p1; _shown nda0 >/dev/null; _has 'ZFS pool tank is on more disks')"
+rm "${T}"/zfs-on-*
+echo '  gpt/odd  N/A  nda0p1\n\033[2J' >> "${LABELS}"
+assert_eq "what is no name of a device is none" "nda0p1|" "$(CHOICE=nda0 _screen _real_part 'set -- gpt/fine; echo "  gpt/fine  N/A  nda0p1" >> "${LABELS}"' : >/dev/null; for _l in gpt/fine gpt/odd; do ( export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib"; for _m in constants logging utils resume; do source "${LIB_DIR}/${_m}.sh"; done; _real_part "${_l}" ); [[ "${_l}" == gpt/odd ]] || echo '|'; done | paste -sd'\0' -)"
+_mounted() { _shown nda0 "mount() { printf '%s\t%s\tufs\trw\t0 0\n' '$1' '$2'; }; _tables_on() { :; }" >/dev/null; }
+assert_eq "mounted from a slice of an MBR disk" "yes" "$(_mounted /dev/nda0s2a /media; _has 'In use right now: /dev/nda0s2a is mounted at /media')"
+echo '  msdosfs/A\nB  N/A  nda0s1' >> "${LABELS}"
+assert_eq "…by a label with something in it that a window acts on" "1 0" "$(_mounted '/dev/msdosfs/A\nB' /media; echo "$(grep -c 'msdosfs/AnB is mounted' "${T}/asked") $(grep -c 'A[\]nB' "${T}/asked")")"
+assert_eq "the list of the hardware is clean as well" "nda0|20G|Evil0332JnDISK|nvme" "$(CHOICE=nda0 _screen detect_disks "sysctl() { echo nda0; }; _boot_disks() { :; }; geom() { printf '   Mediasize: 21474836480 (20G)\n   descr: Evil\\\\033[2J\\\\nDISK\n'; }" 'printf "%s" "${AVAILABLE_DISKS[0]}"' | sed 's/^[01] //')"
+assert_eq "two of the same model: the list has their serial numbers" "1T x (nvme)  S-nda0" "$(CHOICE=nda0 _screen get_disk_list_for_dialog : : | sed -n 2p)"
 
 echo "=== Not the name of a whole disk ==="
 _reset; _medium; _windows nda0

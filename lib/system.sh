@@ -249,7 +249,13 @@ _system_write_postinstall_notes() {
     # interpolated here. try() wraps it so a write failure just warns.
     try "Writing POST-INSTALL notes" chroot_sh "$(cat <<NOTESCRIPT
 umask 077
-cat > /root/POST-INSTALL-NOTES.txt <<'NOTESEOF'
+# What the phases before this one have written about this very machine goes behind it. From
+# an earlier attempt at this phase there is a general part already: only what follows it.
+f=/root/POST-INSTALL-NOTES.txt
+touch "\$f"
+if grep -q '^  (Device-specific details' "\$f"; then rest=\$(sed '1,/^  (Device-specific details/d' "\$f"); else rest=\$(cat "\$f"); fi
+# On a full disk the old one stays
+cat > "\$f.new" <<'NOTESEOF' && { [ -z "\$rest" ] || printf '%s\n' "\$rest" >> "\$f.new"; } && mv "\$f.new" "\$f" || { rm -f "\$f.new"; exit 1; }
 ================================================================
  ${INSTALLER_NAME} v${INSTALLER_VERSION} — POST-INSTALL NOTES
 ================================================================
@@ -378,7 +384,8 @@ WIFISCRIPT
 # not abort an otherwise finished install.
 _system_pkg_clean() {
     try "Cleaning pkg cache (pkg clean -ay)" \
-        chroot_sh 'pkg clean -ay 2>/dev/null || true'
+        chroot_sh 'pkg clean -ay 2>/dev/null || true
+rm -rf /usr/freebsd-dist      # the sets bsdinstall has downloaded, it leaves them there'
 }
 
 # system_finalize — the "finalize" install phase (last in screen_progress).

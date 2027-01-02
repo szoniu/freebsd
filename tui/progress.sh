@@ -101,6 +101,7 @@ screen_progress() {
         ewarn "${CHECKPOINT_DIR} was not made by this installer, it is not used"
         rm -rf "${CHECKPOINT_DIR}"
     fi
+    own_checkpoint_dir
 
     # The network may be gone since
     rm -f "${CHECKPOINT_DIR}/preflight"
@@ -127,6 +128,7 @@ screen_progress() {
             # there is until the new system has been mounted
             1) may_be_erased
                rm -rf "${CHECKPOINT_DIR}" 2>/dev/null || true
+               own_checkpoint_dir
                einfo "Cleared checkpoints — starting over" ;;
             # Esc says neither, and "no" wipes the disk
             *) die "Neither resumed nor started over. Nothing was changed." ;;
@@ -143,6 +145,8 @@ screen_progress() {
     # Stream command output to the terminal (and the log) during the long phases.
     export LIVE_OUTPUT=1
 
+    # Not again when it goes on, with --resume or in the same session
+    if [[ "${_KEEP_DISK}" != "1" ]] && ! checkpoint_reached "bsdinstall"; then maybe_exec "before_install"; fi
     _run_phase "preflight"     "Preflight checks"               preflight_checks
     _run_phase "bsdinstall"    "Installing FreeBSD base system" _phase_bsdinstall
     _run_phase "mount_target"  "Mounting the installed system"  _phase_mount_target
@@ -152,6 +156,7 @@ screen_progress() {
     _run_phase "laptop"        "Laptop configuration"           laptop_setup_apply
     _run_phase "extras"        "Extra packages"                 install_extras
     _run_phase "finalize"      "Finalizing"                     system_finalize
+    maybe_exec "after_install"      # the new system is still mounted at MOUNTPOINT
 
     unset LIVE_OUTPUT
     einfo ""

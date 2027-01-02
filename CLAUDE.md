@@ -53,7 +53,7 @@ lib/                    — Library modules (SOURCED, never executed)
 │                         constants, TUI exit codes, CHECKPOINTS[], CONFIG_VARS[]
 ├── logging.sh          — _log + elog/einfo/ewarn/eerror/die, colors, file + stderr
 ├── utils.sh            — try() (recovery menu, text fallback w/o dialog, LIVE_OUTPUT via tee),
-│                         checkpoint_set/reached/validate/clear/migrate_to_target,
+│                         checkpoint_set/reached/clear/migrate_to_target,
 │                         is_root/is_efi(machdep.bootmethod)/is_supported_arch(amd64-only)/
 │                         has_network/ensure_dns(ping -t), check_dependencies,
 │                         generate_password_hash (openssl passwd -6),
@@ -93,7 +93,7 @@ lib/                    — Library modules (SOURCED, never executed)
 │                         backlight devfs.rules (group video), I2C touchpad (ig4+iichid +
 │                         psm synaptics hint), ThinkPad acpi_ibm; reuses _gpu_kld_list_append
 │                         and umpc.sh's _quirk_note_* helpers
-├── hooks.sh            — maybe_exec 'before_<cp>' / 'after_<cp>'
+├── hooks.sh            — maybe_exec 'before_<cp>' / 'after_<cp>', and before_install / after_install around all
 └── preset.sh           — preset_export/import (PRESET_HW_VARS stripped → re-detected)
 
 tui/                    — TUI screens (screen_*; each returns TUI_NEXT/BACK/ABORT)
@@ -271,7 +271,8 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   was typed since: another password was in the summary and did not open the system.
 - **Next to an installer that is running nothing starts** (`_other_installer`, in `screen_progress` and `--resume`): a second
   `--install` found no marks, they are on the target by then, and erased the disk under the first one.
-- `checkpoint_validate` still has Void-era cases (`vmlinuz`, `xbps`) that do not apply to FreeBSD and is not called.
+- **`CHECKPOINT_DIR` is made before the first phase** (`own_checkpoint_dir`), 0700, and one of somebody else is refused: a
+  mark that a phase is done decides what is skipped.
 
 ### `try` and logging
 
@@ -329,6 +330,11 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
   has the line for `wheel` commented out, so `_priv_tool_rules` writes `sudoers.d/wheel`.
 - **What `pw` would refuse is known before the disk is erased** (`account_problem`). The `/etc` of the medium is compared
   with, and groups with `BASE_GROUPS` as well: run from an installed FreeBSD, `/etc/group` has those of its packages.
+- **`partedit` goes by what the medium was started with, not by `BOOT_TYPE`** (`ufs_plain_part` puts both right): in UEFI
+  mode it writes no boot code for BIOS, in BIOS mode it leaves the ESP out of the fstab, and `bootconfig` then puts no
+  loader on it. Neither disk started (tried on 02.01.2027).
+- **ZFS for BIOS alone failed in the last step of `bsdinstall`**: no ESP, no mount point in the fstab, and `umount -a` with
+  an empty list ends with 1. The function `bsdinstall` lets that one pass, and no other failure of it.
 - **`seatd`, not elogind/systemd-logind, for Wayland.** Install `wayland seatd dbus`, `sysrc
   seatd_enable=YES dbus_enable=YES`, and **`sysrc seatd_group=video; pw groupmod video -m USER`** (commonly forgotten →
   the compositor fails silently). `elogind` and `seatd` conflict — pick seatd.
@@ -362,6 +368,11 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 
 - **Nothing is erased before `may_be_erased`** (`tui/progress.sh`: `disk_refusal`, then YES or `--erase`). It is asked
   before the marks of a finished base system are deleted as well: a "no" there must leave them. No `--force`.
+- **What would be lost is described in one place** (`disk_description`): the windows before ERASE and before YES show the
+  same. It names a pool that has more disks, what is in use right now, and a disk without partitions that is not empty.
+  ERASE is asked for when the chosen disk is not empty, whatever is on the others. **What a disk says about itself goes
+  through `_plain`** (names of pools, paths, model, serial number): the windows act on `\n` and on escape sequences. And
+  a number from a label is checked before `[[ -gt ]]`: a pool can have a line feed and `vdev_children: part[$(…)]` in its name.
 - **No name of a disk in the fstab, and no label another disk can have** (`_emit_partition_step`). `zfsboot` gives every
   disk the same labels and then goes by them: next to another FreeBSD it formatted `/dev/gpt/efiboot0`, the ESP of THAT
   disk. And `nda0p3` as swap is somebody else's partition once one more disk is in. So `own_zfsboot` runs a copy of
@@ -425,6 +436,9 @@ set-e / pipefail / dialog-arity traps carried over from the Linux family that ST
 - **RAM is `hw.physmem` in BYTES** — not `hw.realmem` (PCI-hole) or `hw.usermem`.
 - **`kenv -q`** — the `-q` is load-bearing under set -e (silent on missing key); whitebox SMBIOS
   can be empty ("To Be Filled By O.E.M.").
+- **The network is there when a download works** (`_downloads_work`, `fetch`); `ping` is only asked second, many networks
+  drop it.
+- **A dry run keeps its settings in `…-dry-run.conf`**: `--install` without `--config` reads the fixed name.
 - **`ping -t SECONDS`** on FreeBSD is the overall timeout (Linux uses `-W`); used by
   `ensure_dns`/`has_network`.
 - **`is_supported_arch` is amd64-only and NOT bypassable** — an amd64 install can't succeed on
@@ -440,7 +454,7 @@ bash tests/test_config.sh        # Config save/load round-trip
 bash tests/test_config_values.sh # a config is read, never run
 bash tests/test_teardown.sh      # whose pool is exported at the end, the script for bsdinstall
 bash tests/test_hardware.sh      # Hardware detection / parsing
-bash tests/test_checkpoint.sh    # Checkpoint set/reached/validate/migrate
+bash tests/test_checkpoint.sh    # Checkpoint set/reached/migrate
 bash tests/test_resume.sh        # --resume after a restart: which disk, read-only, never partitions
 bash tests/test_pool_name.sh     # Next to another FreeBSD: a free pool name, only our own disk is let go
 bash tests/test_ufs_geli.sh      # Encrypted UFS: our partition step in the script for bsdinstall, run with stubs
@@ -450,6 +464,7 @@ bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
 bash tests/test_own_names.sh     # labels no other disk has: the ESP that is formatted, the fstab
 bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
+bash tests/test_rest.sh          # network, dry run, marks of phases, hooks, what stays in the new system
 bash tests/test_accounts.sh      # passwords, accounts, sudo, the shell, what presets carry
 bash tests/test_interrupted.sh   # menu after a failure, a second installer, the log, going on in the same session
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)

@@ -100,21 +100,19 @@ _quirk_gpd_rotation() {
 
     einfo "  Writing desktop-layer rotation (transform ${rot} / xrandr ${xrandr_dir})..."
 
-    # (a) sway: output line in the default config. The on-disk desktop module
-    # owns the bulk of the config; we only need our rotation line present, so we
-    # APPEND it (idempotent-ish — a duplicate output line is harmless, the last
-    # one wins). Skel first, so new accounts inherit it.
+    # (a) sway: with a config of the user it does not read the one of the package, and that
+    # has all the key bindings. So ours takes it in.
     try "GPD: sway rotation (skel)" chroot_sh "
         mkdir -p /etc/skel/.config/sway
-        printf '%s\n' 'output eDP-1 transform ${rot}' >> /etc/skel/.config/sway/config
+        printf '%s\n' 'include /usr/local/etc/sway/config' 'output eDP-1 transform ${rot}' > /etc/skel/.config/sway/config
     "
 
-    # (b) niri: KDL block. niri merges multiple output blocks, so a standalone
-    # rotation block is safe alongside whatever the desktop module wrote.
+    # (b) niri: it writes its config, key bindings included, at the first start, when there is
+    # none. It is in no file of the package, so ours lies next to it, and the note says how
+    # to take it in.
     try "GPD: niri rotation (skel)" chroot_sh '
         mkdir -p /etc/skel/.config/niri
-        cat >> /etc/skel/.config/niri/config.kdl <<NIRIROT
-
+        cat > /etc/skel/.config/niri/gpd-rotation.kdl <<NIRIROT
 // GPD Pocket 4 portrait panel — desktop-layer rotation (installer)
 output "eDP-1" {
     transform "'"${rot}"'"
@@ -171,7 +169,9 @@ unavoidable for now. Rotation is a DESKTOP-LAYER fix applied AFTER login.
 
 What the installer configured (transform ${rot}):
   - sway:  'output eDP-1 transform ${rot}'  in ~/.config/sway/config
-  - niri:  output "eDP-1" { transform "${rot}" }  in ~/.config/niri/config.kdl
+  - niri:  in ~/.config/niri/gpd-rotation.kdl, and NOT YET in use. niri writes its
+           config.kdl at the first start (sideways). Add this line to it, niri
+           takes it at once:   include "gpd-rotation.kdl"
   - Xorg:  /usr/local/etc/X11/xorg.conf.d/90-gpd-pocket4-rotate.conf
            (Monitor "eDP"  Option "Rotate" "${xrandr_dir}")
 

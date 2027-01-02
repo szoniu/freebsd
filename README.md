@@ -41,7 +41,7 @@ Cztery rzeczy, które musisz załatwić PRZED włożeniem pendrive'a, bo przy ta
 
 ### 1. Przygotuj bootowalny pendrive (memstick)
 
-FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick (mini ciągnie bazę z sieci; pełny ma offline'owe `base.txz`/`kernel.txz` w `/usr/freebsd-dist`, więc instalacja bazy działa bez internetu):
+FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick, na którym brakuje miejsca. **Internet jest potrzebny także z pełnym:** nośnik 15.1 nie ma już `base.txz` i `kernel.txz` (baza leży na nim w pakietach, których ten instalator nie używa), więc instalator pobiera je z `download.freebsd.org`:
 
 - Oficjalnie: https://www.freebsd.org/where/ → **Get FreeBSD** → **amd64**
 - Bezpośredni katalog (podstaw wersję na końcu ścieżki — `14.3/`, `15.0/`, `15.1/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
@@ -348,11 +348,12 @@ Testy są samodzielne — bez roota, bez prawdziwego sprzętu. Lecą pod `DRY_RU
 ```sh
 bash tests/test_config.sh        # round-trip zapisu/odczytu configu
 bash tests/test_hardware.sh      # detekcja sprzętu / mapowanie GPU + firmware
-bash tests/test_checkpoint.sh    # checkpoint set/reached/validate/migrate
+bash tests/test_checkpoint.sh    # checkpoint set/reached/migrate
 bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
 bash tests/test_refusal.sh       # kiedy instalator odmawia, zanim dotknie dysku
 bash tests/test_own_names.sh     # etykiety partycji, których nie ma żaden inny dysk
+bash tests/test_rest.sh          # sieć, próba na sucho, znaczniki faz, hooki, co zostaje w nowym systemie
 bash tests/test_accounts.sh      # hasła, konta, sudo, powłoka, presety
 bash tests/test_interrupted.sh   # menu błędu, drugi instalator, dziennik, powrót w tej samej sesji
 bash tests/test_bsdinstall.sh    # generacja pliku bsdinstall (preamble + setup script)

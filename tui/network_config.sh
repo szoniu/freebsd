@@ -10,8 +10,8 @@ source "${LIB_DIR}/protection.sh"
 # (wildcard — works for any single interface, see docs/DESIGN.md). The only
 # value this screen owns is HOSTNAME, which the setup script writes with
 # `sysrc hostname="${HOSTNAME}"`. There is no mirror/repo picker on FreeBSD:
-# the install sets (kernel.txz/base.txz) ship on the live memstick/DVD in
-# /usr/freebsd-dist and distextract uses them with no network.
+# the install sets (kernel.txz/base.txz) are on the medium or come from
+# download.freebsd.org (see DIST_DIR in lib/constants.sh).
 screen_network_config() {
     # RFC 1123 single-label hostname: 1–63 chars, alphanumerics and hyphens,
     # must not start or end with a hyphen. The unanchored class allows an

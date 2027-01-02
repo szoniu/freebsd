@@ -78,12 +78,12 @@ Enable GELI full-disk encryption?" || geli_rc=$?
             GELI_ROOT=1
             ewarn "GELI full-disk encryption ENABLED — verify boot-unlock on this hardware"
             ;;
-        128)
-            # ESC/abort on the dialog — go back rather than assume an answer.
-            return "${TUI_BACK}"
+        1)
+            GELI_ROOT=0
             ;;
         *)
-            GELI_ROOT=0
+            # Esc: 128 from gum, 255 from dialog and whiptail. Neither is a "no".
+            return "${TUI_BACK}"
             ;;
     esac
     export GELI_ROOT

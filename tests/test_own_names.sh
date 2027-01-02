@@ -97,18 +97,22 @@ case "$1" in
     add) for d; do :; done; n=1; while [ -e "${OWN_DEV}/${d}p$n" ]; do n=$((n + 1)); done; echo "${d}p$n" > "${OWN_DEV}/${d}p$n"; _label "$3" "${d}p$n" ;;
     # The new name is there once the partition has been opened and closed
     modify) echo "$5 ${6}p$3" > "${T_PENDING}" ;;
+    show) printf '=>      40  41942960  da1  GPT  (20G)\n        40      1024    1  %s  (512K)\n      1064   2097152    2  freebsd-swap  (1.0G)\n' "$([ -n "${NO_BOOT_PART:-}" ] && echo efi || echo freebsd-boot)" | if [ -n "${BOTH:-}" ]; then sed 's/freebsd-swap/efi/'; else cat; fi ;;
+    bootcode) [ -z "${BOOTCODE_FAILS:-}" ] || exit 1 ;;
 esac
 SH
 printf '#!/bin/sh\ncase "$1" in list) echo tank ;; *) echo "zpool $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/zpool"
 printf '#!/bin/sh\ncase "$1" in status) printf "Name Status Components\\nda0p5.eli ACTIVE da0p5\\n" ;; init) echo "phrase [$(cat)]" >> "${CALLS}" ;; *) echo "geli $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/geli"
 printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; echo "$3" | sed "s|/dev/||" > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
-printf '#!/bin/sh\necho "formats $(cat "${OWN_DEV}/${1#/dev/}")" >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
+printf '#!/bin/sh\nfor p; do :; done; { echo "formats $(cat "${OWN_DEV}/${p#/dev/}")"; echo "how $*"; } >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
 printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; [ ! -s "${OWN_DEV}/$p" ] || exit 0; [ -e "${OWN_DEV}/gpt/$l" ] || echo "$p" > "${OWN_DEV}/gpt/$l"; echo "$p" > "${OWN_DEV}/$p"; : > "${T_PENDING}"; fi\n' > "${T}/bin/sleep"
 cat > "${T}/bin/bsdinstall" <<'SH'
 #!/bin/sh
 echo "bsdinstall $1" >> "${CALLS}"
+if [ "$1" = umount ]; then [ -z "${UMOUNT_FAILS:-}" ] && grep -q "[[:space:]]/" "${PATH_FSTAB}"; exit; fi      # umount -a with an empty list ends with 1
 if [ "$1" = scriptedpart ]; then for n in 1 2 3; do echo "da1p$n" > "${OWN_DEV}/da1p$n"; done
-    printf '/dev/da1p1\t/boot/efi\tmsdosfs\trw\t2\t2\n/dev/da1p2\tnone\tswap\tsw\t0\t0\n/dev/da1p3\t/\tufs\trw\t1\t1\n' >> "${PATH_FSTAB}"; fi
+    [ -n "${NO_ESP_LINE:-}" ] || printf '/dev/da1p1\t/boot/efi\tmsdosfs\trw\t2\t2\n' >> "${PATH_FSTAB}"
+    printf '/dev/da1p2\tnone\tswap\tsw\t0\t0\n/dev/da1p3\t/\tufs\trw\t1\t1\n' >> "${PATH_FSTAB}"; fi
 SH
 chmod +x "${T}/bin/"*; export T_PENDING="${T}/pending"
 
@@ -121,7 +125,7 @@ _run() {
       BSDINSTALL_SCRIPT="${T}/script"; bsdinstall_generate_script >/dev/null 2>&1
       sed '/^#!\/bin\/sh/,$d; s/ OWN_ID=[0-9a-f]* / OWN_ID=ID /' "${T}/script" | sed "s|^OWN_DEV=/dev |OWN_DEV=${T}/dev |" > "${T}/preamble"
       PATH="${T}/bin:${PATH}" PATH_FSTAB="${T}/etc/fstab" BSDINSTALL_TMPBOOT="${T}/boot" \
-        timeout 20 sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
+        timeout 20 sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; if [ "${UMOUNT:-}" ]; then bsdinstall umount; fi; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
 }
 _fstab() { awk '{ print $1 }' "${T}/etc/fstab" | paste -sd' ' -; }
 # _is <name in the fstab> — the partition behind it
@@ -148,6 +152,27 @@ assert_eq "…the kernel can open it" "1" "$(cat "${T}/boot/loader.conf."* 2>/de
 printf ' two words ' > "${T}/pass"
 assert_eq "the zfsboot of 15.1 takes our passphrase; one that asks in another way does not" "yes no" "$(zfsboot_takes_passphrase && echo yes) $(sed "s/f_dialog_input_password$/f_ask_secret/" "${ZFSBOOT_PROG}" > "${T}/other"; ZFSBOOT_PROG="${T}/other" zfsboot_takes_passphrase || echo no)"
 assert_eq "…then the question is its own: ours has nothing to say" "done phrase [typed there]" "$(sed -i.old 's/^f_dialog_input_password() .*/f_dialog_input_password() { pw_password="typed there"; }/' "${ZFSBOOT_PROG}"; _run 'FS_PROFILE=zfs GELI_ROOT=1'; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}") $(grep phrase "${CALLS}")"
+# partedit writes it only on a medium that was started in BIOS mode: made on one with UEFI, that system did not start
+_code() { grep bootcode "${CALLS}" | paste -sd'|' -; }
+assert_eq "UFS for BIOS: with the boot code, whatever the medium was started with" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1" "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(_code)"
+assert_eq "…for both as well; for UEFI alone there is none" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1|done " "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(_code)|$(_run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(_code)"
+# The other way round: started in BIOS mode, partedit leaves the ESP out of the fstab, and bootconfig puts the loader only on one that is there
+assert_eq "UFS for UEFI from a medium in BIOS mode: the ESP is in the fstab, so it gets the loader" "done formats da1p1 1" "$(NO_BOOT_PART=1 NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(grep formats "${CALLS}") $(grep -cE '^/dev/gpt/efiboot-ID[[:space:]]+/boot/efi[[:space:]]+msdosfs' "${T}/etc/fstab")"
+assert_eq "…behind the root: bsdinstall unmounts from the end" "/boot/efi" "$(awk 'END { print $2 }' "${T}/etc/fstab")"
+assert_eq "…it is there already: once, and not formatted again" "done  1" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
+assert_eq "…FAT32, as the firmware wants it" "1" "$(NO_BOOT_PART=1 NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI' >/dev/null; grep -c 'how -F 32 -c 1 -L EFISYS' "${CALLS}")"
+assert_eq "…for both: each in its own partition" "done -i 1 da1 formats da1p2" "$(BOTH=1 NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(grep -o -- '-i . da1' "${CALLS}") $(grep formats "${CALLS}")"
+assert_eq "…the boot code cannot be written: stops there" "stopped 0" "$(BOTH=1 NO_ESP_LINE=1 BOOTCODE_FAILS=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(grep -c formats "${CALLS}")"
+assert_eq "…there is no ESP to put it on: stops" "stopped" "$(NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI')"
+assert_eq "…for BIOS alone there is no need of one" "done  0" "$(NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
+assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^own_part_of/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOT=BIOS OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
+assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
+# ZFS for BIOS alone: no ESP, so nothing in the fstab has a mount point, and the last step of a finished installation failed
+_no_esp() { sed -i.old '/efibootpart/d; /newfs_msdos/d; /^[[:space:]]*"\$efibootpart"$/d' "${ZFSBOOT_PROG}"; "$@"; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}"; }
+assert_eq "nothing to unmount is no failure" "done" "$(export UMOUNT=1; _no_esp _run 'FS_PROFILE=zfs')"
+assert_eq "…something that stays mounted is one" "stopped" "$(export UMOUNT=1 UMOUNT_FAILS=1; _run 'FS_PROFILE=zfs')"
+assert_eq "…the root of UFS as well" "stopped" "$(export UMOUNT=1 UMOUNT_FAILS=1 NO_ESP_LINE=1; _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
+assert_eq "…and a list that cannot be read is not an empty one" "1" "$( ( FS_PROFILE=zfs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^own_nothing_mounted/,/^}/p')"; PATH_FSTAB="${T}/no-such"; own_nothing_mounted || echo "$?" ) 2>/dev/null)"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"

@@ -74,12 +74,14 @@ own_dry_run_dir() {
     _DRY_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-dry-run.XXXXXX")
     CHECKPOINT_DIR="${_DRY_RUN_DIR}/checkpoints"
     export CHECKPOINT_DIR
+    # The next --install reads a fixed name, and a rehearsal is not what it should install
+    if [[ ${CONFIG_GIVEN} -eq 0 && "${MODE}" != "install" ]]; then CONFIG_FILE="${CONFIG_FILE%.conf}-dry-run.conf"; fi
 }
 remove_dry_run_dir() { if [[ -n "${_DRY_RUN_DIR}" ]]; then rm -rf "${_DRY_RUN_DIR}"; _DRY_RUN_DIR=""; fi; }
 
 cleanup() {
     local rc=$?
-    stty echo </dev/tty 2>/dev/null || true
+    { stty echo </dev/tty; } 2>/dev/null || true
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
@@ -218,13 +220,12 @@ preflight_checks() {
             if [[ "${FORCE}" == "1" ]]; then ewarn "No network (forced)"
             else die "Network connectivity required — bootstrap via wired/USB-Ethernet on devices without a working WiFi driver"; fi
         fi
-        # Mini-memstick / no offline base: a FULL memstick ships base.txz/kernel.txz
-        # in ${DIST_DIR}; a mini-memstick ships only MANIFEST. When base.txz is
-        # absent, bsdinstall must FETCH the dist set over the network (the generated
+        # The memsticks up to 14.x ship base.txz/kernel.txz in ${DIST_DIR}; that of 15.1,
+        # the full one as well, has only MANIFEST there. When base.txz is absent, bsdinstall must FETCH the dist set over the network (the generated
         # preamble pins BSDINSTALL_DISTSITE so this stays non-interactive). Warn up
         # front rather than failing late at distextract ("Failed to open kernel.txz").
         if [[ ! -s "${DIST_DIR}/base.txz" ]]; then
-            ewarn "No offline base in ${DIST_DIR} (mini-memstick?) — base.txz/kernel.txz will be fetched from download.freebsd.org. A FULL memstick avoids this; ensure wired connectivity."
+            ewarn "No base.txz in ${DIST_DIR} (the medium of 15.1 has none) — base.txz and kernel.txz will be fetched from download.freebsd.org. Ensure wired connectivity."
         fi
         if ! check_dependencies; then
             if [[ "${FORCE}" == "1" ]]; then ewarn "Missing deps (forced)"
@@ -248,6 +249,7 @@ run_post_install() {
     # After that: it keeps the system as it is now for good, and the progress has the hashes
     create_baseline_be
     chroot_teardown
+    close_encrypted
     if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && dialog_yesno "Reboot" "Installation complete.${without}\n\nReboot now?"; then
         einfo "Rebooting..."
         if [[ "${DRY_RUN}" != "1" ]]; then reboot; else einfo "[DRY-RUN] Would reboot"; fi
