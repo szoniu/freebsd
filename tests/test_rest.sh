@@ -39,7 +39,9 @@ echo "=== Who says which phases are done ==="
 _own() { ( rm -rf "${CHECKPOINT_DIR}"; eval "$1"; own_checkpoint_dir 2>/dev/null; echo "$(command ls -ld "${CHECKPOINT_DIR}" | cut -c1-10)" ) || echo stops; }
 assert_eq "made by us: nobody else may write there" "drwx------" "$(umask 000; _own :)"
 assert_eq "one of ours is taken; one that others can write to, or a link, is not" "drwxr-xr-x stops stops" "$(_own 'mkdir -m 755 "${CHECKPOINT_DIR}"') $(_own 'mkdir -m 777 "${CHECKPOINT_DIR}"') $(_own 'mkdir -p "${T}/else"; ln -s "${T}/else" "${CHECKPOINT_DIR}"')"
-rm -rf "${CHECKPOINT_DIR}"
+_umask() { ( umask 002; rm -rf "${CHECKPOINT_DIR}" "${MOUNTPOINT}"; make_it_last() { :; }; save_state() { :; }; checkpoint_set bsdinstall; checkpoint_migrate_to_target; eval "${1:-}"; checkpoint_set mount_target; command ls "${CHECKPOINT_DIR}" | paste -sd' ' - ) 2>/dev/null || echo stops; }
+assert_eq "started with umask 002: the marks on the new system are ours all the same" "bsdinstall mount_target" "$(_umask)"
+rm -rf "${CHECKPOINT_DIR}" "${MOUNTPOINT}"
 # _progress <commands> — screen_progress with every phase a word
 _progress() {
     ( rm -rf "${CHECKPOINT_DIR}"; FS_PROFILE=zfs TARGET_DISK=da0; validate_config() { :; }; may_be_erased() { :; }; _other_installer() { :; }; dialog_yesno() { return "${YES:-0}"; }; _base_system_fits() { return 0; }; _use_base_system() { :; }; _use_base_settings() { :; }; save_progress_on_target() { :; }
@@ -50,6 +52,11 @@ assert_eq "…and again when it starts over" "drwx------" "$(NON_INTERACTIVE=0 Y
 
 echo "=== Hooks ==="
 assert_eq "the two there are examples of: before the first phase, after the last" "hook:before_install preflight finalize hook:after_install" "$(_progress : | tr ' ' '\n' | grep -E 'hook|preflight|finalize' | paste -sd' ' -)"
+
+assert_eq "…not before again when --resume goes on" "hook:after_install" "$(_progress '_KEEP_DISK=1' | tr ' ' '\n' | grep hook | paste -sd' ' -)"
+mkdir "${T}/hooks"; printf '#!/bin/sh\necho ran >> "%s/ran"\n' "${T}" > "${T}/hooks/before_install.sh"; chmod +x "${T}/hooks/before_install.sh"; mkdir "${T}/hooks/after_install"; cp "${T}/hooks/before_install.sh" "${T}/hooks/after_install/1.sh"
+_hook() { ( HOOKS_DIR="${T}/hooks"; rm -f "${T}/ran"; DRY_RUN="$1"; maybe_exec before_install; maybe_exec after_install ) >/dev/null 2>&1; wc -l 2>/dev/null < "${T}/ran" | tr -d ' ' || true; }
+assert_eq "they run; in a dry run they do not" "2 " "$(_hook 0) $(_hook 1 2>/dev/null)"
 
 echo "=== A dry run ==="
 # _dry <MODE> <CONFIG_GIVEN> — where the settings go
@@ -65,6 +72,7 @@ assert_eq "yes; no; Esc of gum; Esc of dialog and whiptail" "0:1 0:0 1: 1:" "$(_
 echo "=== What the new system gets ==="
 _gpu() { ( GPU_VENDOR="$1" DRM_PKG=drm-kmod; chroot_pkg() { echo "pkg $*"; }; chroot_sh() { :; }; chroot_exec() { :; }; try() { shift; "$@"; }; gpu_install 2>/dev/null ) | paste -sd' ' -; }
 assert_eq "no graphics wanted: no driver; not recognised: the packages at least" "|pkg drm-kmod" "$(_gpu none)|$(_gpu unknown)"
+assert_eq "…and the summary says the same" "- - none" "$( ( _gpu_driver_for none ''; echo "${GPU_KMOD:--} ${DRM_PKG:--} ${GPU_DRIVER}" ))"
 _env() { ( export PKG_DBDIR=/medium PKG_CACHEDIR=/medium TMPDIR=/medium; chroot() { shift; "$@"; }; eval "$1" ); }
 assert_eq "the variables of the medium stay on the medium" "--- ---" "$(_env "chroot_sh 'echo \${PKG_DBDIR:--}\${PKG_CACHEDIR:--}\${TMPDIR:--}'") $(_env "chroot_exec sh -c 'echo \${PKG_DBDIR:--}\${PKG_CACHEDIR:--}\${TMPDIR:--}'")"
 # _in <directory> <function> — what it gives to chroot_sh, run with that directory as /
@@ -84,8 +92,13 @@ _gpd 270; _skel="${T}/g/etc/skel/.config"
 assert_eq "sway on a turned screen has its key bindings, and after a second time as well" "include /usr/local/etc/sway/config output eDP-1 transform 270" "$(paste -sd' ' "${_skel}/sway/config")"
 assert_eq "niri writes its own settings when there are none: ours are in a file next to them" "no 1" "$([[ -e "${_skel}/niri/config.kdl" ]] && echo yes || echo no) $(grep -c 'transform "270"' "${_skel}/niri/gpd-rotation.kdl")"
 assert_eq "…and the note says which line to add" "1" "$(grep -c 'include "gpd-rotation.kdl"' "${T}/g/note")"
-_close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
+# _notes — device_quirks, then finalize, twice as after --resume
+_notes() { ( R="${T}/n"; mkdir -p "${R}/root"; DEVICE_PROFILE=gpd_pocket4 FS_PROFILE=zfs DESKTOP_TYPE=niri; try() { shift; "$@"; }; chroot() { shift; if [[ "$1" == /bin/sh ]]; then sh -c "$(/bin/sed "s|/root/POST|${R}/root/POST|g" <<< "$3")"; fi; }
+    echo "line for the GPD" | _quirk_note_append; _system_write_postinstall_notes; _system_write_postinstall_notes; cat "${R}/root/POST-INSTALL-NOTES.txt" ) 2>/dev/null; }
+assert_eq "the notes about this machine are still there at the end, behind the general part, once each" "1 1 yes" "$(_notes > "${T}/notes"; echo "$(grep -c 'line for the GPD' "${T}/notes") $(grep -c 'POST-INSTALL NOTES' "${T}/notes") $([[ "$(tail -1 "${T}/notes")" == "line for the GPD" ]] && echo yes)")"
+_close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; sysctl() { echo da0 da1; }; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
 assert_eq "the encrypted disk is closed at the end, no other one; still mounted: not" "detach /dev/da0p3.eli|" "$(_close 0)|$(_close 1)"
+assert_eq "…also when its table goes by the serial number" "detach /dev/da0p3.eli" "$(eval "$(declare -f _close | /bin/sed "s/gpart () *$/&/; s/da0p1 efi/diskid\/DISK-S1p1 efi/; s/da0p3 freebsd-ufs/diskid\/DISK-S1p3 freebsd-ufs/; s/40 99 da0 GPT/40 99 diskid\/DISK-S1 GPT/")"; glabel() { echo ' diskid/DISK-S1  N/A  da0'; }; _close 0)"
 assert_eq "…only when all is done: --resume needs it open" "1 0" "$(sed -n '/^run_post_install()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted)"
 
 echo ""

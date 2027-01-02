@@ -46,6 +46,8 @@ screen_gpu_config() {
         nvidia)
             info_text+="NVIDIA: nvidia-driver + nvidia-modeset. No Wayland support;\n"
             info_text+="modeset is asserted via loader.conf hw.nvidiadrm.modeset=1.\n" ;;
+        none)
+            info_text+="No driver, as chosen: framebuffer only.\n" ;;
         *)
             info_text+="No supported GPU vendor detected — falling back to the\n"
             info_text+="drm-kmod metaport (framebuffer / generic KMS).\n" ;;

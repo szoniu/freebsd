@@ -348,7 +348,7 @@ Testy są samodzielne — bez roota, bez prawdziwego sprzętu. Lecą pod `DRY_RU
 ```sh
 bash tests/test_config.sh        # round-trip zapisu/odczytu configu
 bash tests/test_hardware.sh      # detekcja sprzętu / mapowanie GPU + firmware
-bash tests/test_checkpoint.sh    # checkpoint set/reached/validate/migrate
+bash tests/test_checkpoint.sh    # checkpoint set/reached/migrate
 bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
 bash tests/test_refusal.sh       # kiedy instalator odmawia, zanim dotknie dysku

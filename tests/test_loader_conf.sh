@@ -86,6 +86,16 @@ assert_eq "there is no room for the new one: the old one stays as it was" "${_be
 assert_eq "…the same in the script bsdinstall runs, which stops there" "${_before} 1" "$(cat "${TESTCONF}") ${_rc}"
 sh "${TESTCONF}.sh"; assert_eq "…and with room adds it" "1 62" "$(grep -c '^vfs.zfs.arc_max="5"$' "${TESTCONF}") $(wc -l < "${TESTCONF}" | tr -d ' ')"
 sed '/^vfs.zfs.arc_max/d' "${TESTCONF}" > "${TESTCONF}.new"; mv "${TESTCONF}.new" "${TESTCONF}"; rm -f "${TESTCONF}.sh"
+# _broken <what grep does> <what runs it>
+_broken() { local d; d=$(mktemp -d); printf '#!/bin/sh\n%s\n' "$1" > "${d}/grep"; chmod +x "${d}/grep"; ( PATH="${d}:${PATH}"; eval "$2" ) >/dev/null 2>&1 || true; rm -rf "${d}"; }
+{ echo 'set -e'; FS_PROFILE=zfs _emit_setup_script 2>/dev/null | sed -n '/^_loader_set() {/,/^}/p' | sed "s|/boot/loader.conf|${TESTCONF}|"; echo '_loader_set vfs.zfs.arc_max 5'; } > "${TESTCONF}.sh"
+for _how in 'chroot_loader_conf_set hw.x.y 1' 'sh "${TESTCONF}.sh"'; do
+    _broken 'exit 2' "${_how}"
+    assert_eq "it cannot be read (${_how%% *}): stays as it was" "${_before}" "$(cat "${TESTCONF}")"
+    _broken 'case "$1" in -vc) exec /usr/bin/env -i PATH=/usr/bin:/bin grep "$@" ;; *) head -n 5 "$3"; exit 2 ;; esac' "${_how}"
+    assert_eq "only a part of it fits (${_how%% *}): stays as it was" "${_before}" "$(cat "${TESTCONF}")"
+done
+rm -f "${TESTCONF}.sh"
 chroot_loader_conf_set "hw.psm.synaptics_support" "1" >/dev/null 2>&1
 assert_eq "with room it is added" "62 1" "$(wc -l < "${TESTCONF}" | tr -d ' ') $(grep -c '^geom_eli_load' "${TESTCONF}")"
 : > "${TESTCONF}"; chroot_loader_conf_set "vfs.zfs.arc_max" "42" >/dev/null 2>&1

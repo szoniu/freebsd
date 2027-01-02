@@ -249,6 +249,10 @@ _system_write_postinstall_notes() {
     # interpolated here. try() wraps it so a write failure just warns.
     try "Writing POST-INSTALL notes" chroot_sh "$(cat <<NOTESCRIPT
 umask 077
+# What the phases before this one have written about this very machine goes behind it. From
+# an earlier attempt at this phase there is a general part already: only what follows it.
+rest=\$(sed '1,/^  (Device-specific details/d' /root/POST-INSTALL-NOTES.txt 2>/dev/null)
+grep -q '^  (Device-specific details' /root/POST-INSTALL-NOTES.txt 2>/dev/null || rest=\$(cat /root/POST-INSTALL-NOTES.txt 2>/dev/null)
 cat > /root/POST-INSTALL-NOTES.txt <<'NOTESEOF'
 ================================================================
  ${INSTALLER_NAME} v${INSTALLER_VERSION} — POST-INSTALL NOTES
@@ -280,6 +284,7 @@ Device
 - ${device_note}
   (Device-specific details, if any, are appended in the section(s) below.)
 NOTESEOF
+if [ -n "\$rest" ]; then printf '%s\n' "\$rest" >> /root/POST-INSTALL-NOTES.txt; fi
 NOTESCRIPT
 )"
 }

@@ -304,7 +304,8 @@ checkpoint_clear() {
 checkpoint_migrate_to_target() {
     local target_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
     [[ "${CHECKPOINT_DIR}" == "${target_dir}" ]] && return 0
-    mkdir -p "${target_dir}"
+    ( umask 077; mkdir -p "${target_dir}" )
+    chmod 700 "${target_dir}"      # whatever the umask of this shell is, or own_checkpoint_dir refuses it
     # The only record of what is done: deleted here once it is there
     if [[ -n "$(command ls "${CHECKPOINT_DIR}" 2>/dev/null)" ]]; then
         cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" || die "The progress cannot be written to the new system. Is the disk full?"

@@ -203,11 +203,11 @@ own_zfsboot() {
 }
 # own_names - no name of a disk in the fstab
 ufs_plain_part() {
-	command bsdinstall "$@"
+	command bsdinstall "$@" || return
 	# It writes this only when the medium itself was started in BIOS mode. Without it the
 	# new system does not start there, and nothing says so before.
 	if [ "$OWN_BOOTCODE" = 1 ]; then
-		i=$(gpart show "$OWN_DISK" | awk '$4 == "freebsd-boot" { print $3; exit }'); [ -n "$i" ]
+		i=$(gpart show "$OWN_DISK" | awk '$4 == "freebsd-boot" { print $3; exit }'); [ -n "$i" ] || return
 		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i "$i" "$OWN_DISK"
 	fi
 }
@@ -536,9 +536,10 @@ _loader_set() {
 	_e=\$(printf '%s' "\$1" | sed 's/\\./\\\\./g')
 	touch "\$_f"
 	_n=\$(grep -vc "^\${_e}=" "\$_f" || true)
+	case "\$_n" in ''|*[!0-9]*) return 1 ;; esac
 	{ grep -v "^\${_e}=" "\$_f" || true; printf '%s="%s"\\n' "\$1" "\$2"; } > "\$_f.new"
 	# A full disk: half of it would be without the line that opens an encrypted one
-	[ "\$(wc -l < "\$_f.new")" -eq \$((_n + 1)) ]
+	if [ "\$(wc -l < "\$_f.new")" -ne \$((_n + 1)) ]; then rm -f "\$_f.new"; return 1; fi
 	mv "\$_f.new" "\$_f"
 }
 $( [[ "${FS_PROFILE}" == "zfs" ]] && echo 'sysrc -f /boot/loader.conf zfs_load=YES' )

@@ -335,6 +335,15 @@ echo nda0p4 > "${POOL_ON}"
 assert_eq "in use right now" "yes" "$(_shown nda0 >/dev/null; _has 'In use right now: the ZFS pool zroot')"
 _zfs_label nda0p4 'ta\nnk\033[2J' 2 '/dev/x\nSerial number: S-other' $'/dev/y\e[1A'
 assert_eq "a disk cannot write into the window about it" "0 0 1" "$(_shown nda0 >/dev/null; grep -cE '[\]033|[\]nSerial number: S-other|[\]nnk' "${T}/asked") $(LC_ALL=C grep -c $'\e' "${T}/asked") $(grep -c 'ZFS pool tannk0332J is on more disks' "${T}/asked")"
+# As zdb prints a name with line feeds in it. "part" is a variable of the function that reads it
+printf "LABEL 0 \n    name: 'x\n    vdev_children: part[\$(touch\${IFS}${T}/pwned)]\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
+assert_eq "…nor run anything: what should be a number is one, or nothing" "0 nda0 no" "$(_shown nda0) $([[ -e "${T}/pwned" ]] && echo yes || echo no)"
+rm "${T}/zfs-on-nda0p4"
+_mounted() { _shown nda0 "mount() { printf '%s\t%s\tufs\trw\t0 0\n' '$1' '$2'; }; _tables_on() { :; }" >/dev/null; }
+assert_eq "mounted from a slice of an MBR disk" "yes" "$(_mounted /dev/nda0s2a /media; _has 'In use right now: /dev/nda0s2a is mounted at /media')"
+echo '  msdosfs/A\nB  N/A  nda0s1' >> "${LABELS}"
+assert_eq "…by a label with something in it that a window acts on" "1 0" "$(_mounted '/dev/msdosfs/A\nB' /media; echo "$(grep -c 'msdosfs/AnB is mounted' "${T}/asked") $(grep -c 'A[\]nB' "${T}/asked")")"
+assert_eq "the list of the hardware is clean as well" "nda0|20G|Evil0332JnDISK|nvme" "$(CHOICE=nda0 _screen detect_disks "sysctl() { echo nda0; }; _boot_disks() { :; }; geom() { printf '   Mediasize: 21474836480 (20G)\n   descr: Evil\\\\033[2J\\\\nDISK\n'; }" 'printf "%s" "${AVAILABLE_DISKS[0]}"' | sed 's/^[01] //')"
 assert_eq "two of the same model: the list has their serial numbers" "1T x (nvme)  S-nda0" "$(CHOICE=nda0 _screen get_disk_list_for_dialog : : | sed -n 2p)"
 
 echo "=== Not the name of a whole disk ==="

@@ -153,6 +153,7 @@ assert_eq "…then the question is its own: ours has nothing to say" "done phras
 _code() { grep bootcode "${CALLS}" | paste -sd'|' -; }
 assert_eq "UFS for BIOS: with the boot code, whatever the medium was started with" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1" "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(_code)"
 assert_eq "…for both as well; for UEFI alone there is none" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1|done " "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(_code)|$(_run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(_code)"
+assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^}/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOTCODE=1 OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
 assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"

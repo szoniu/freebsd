@@ -368,7 +368,8 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **What would be lost is described in one place** (`disk_description`): the windows before ERASE and before YES show the
   same. It names a pool that has more disks, what is in use right now, and a disk without partitions that is not empty.
   ERASE is asked for when the chosen disk is not empty, whatever is on the others. **What a disk says about itself goes
-  through `_plain`** (names of pools, paths, model, serial number): the windows act on `\n` and on escape sequences.
+  through `_plain`** (names of pools, paths, model, serial number): the windows act on `\n` and on escape sequences. And
+  a number from a label is checked before `[[ -gt ]]`: a pool can have a line feed and `vdev_children: part[$(…)]` in its name.
 - **No name of a disk in the fstab, and no label another disk can have** (`_emit_partition_step`). `zfsboot` gives every
   disk the same labels and then goes by them: next to another FreeBSD it formatted `/dev/gpt/efiboot0`, the ESP of THAT
   disk. And `nda0p3` as swap is somebody else's partition once one more disk is in. So `own_zfsboot` runs a copy of

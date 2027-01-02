@@ -50,6 +50,7 @@ chroot_loader_conf_set() {
     try "loader.conf: ${name}=${value}" \
         chroot_sh "f=/boot/loader.conf; touch \"\$f\"; \
 n=\$(grep -vc '^${esc}=' \"\$f\"); \
+case \"\$n\" in ''|*[!0-9]*) echo 'Cannot read loader.conf' >&2; exit 1 ;; esac; \
 { grep -v '^${esc}=' \"\$f\"; printf '%s=\"%s\"\\n' '${name}' '${value}'; } > \"\$f.new\" 2>/dev/null; \
 if [ \"\$(wc -l < \"\$f.new\")\" -eq \$((n + 1)) ]; then mv \"\$f.new\" \"\$f\"; \
 else rm -f \"\$f.new\"; echo 'No room for loader.conf' >&2; exit 1; fi"
@@ -60,7 +61,8 @@ else rm -f \"\$f.new\"; echo 'No room for loader.conf' >&2; exit 1; fi"
 close_encrypted() {
     local part
     if [[ "${DRY_RUN:-0}" == "1" || "${_TARGET_MOUNTED:-0}" == "1" ]]; then return 0; fi
-    for part in $(gpart show -p "${TARGET_DISK}" 2>/dev/null | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
+    for part in $(_tables_on "${TARGET_DISK}" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
+        part=$(_real_part "${part}")
         if [[ -e "${ELI_DIR}/${part}.eli" ]]; then geli detach "/dev/${part}.eli" 2>/dev/null || true; fi
     done
 }

@@ -261,10 +261,11 @@ _real_part() {
         if [[ "${part}" == *.eli ]]; then part="${part%.eli}"; eli=".eli"; fi
         if [[ "${part}" != */* ]]; then break; fi      # not gpt/zfs0
         if [[ "${n}" == 1 ]]; then labels=$(glabel status -s 2>/dev/null) || labels=""; fi
-        real=$(awk -v l="${part}" '$1 == l { print $3; exit }' <<< "${labels}")
+        # Not with -v: that would turn a backslash in the label into something else
+        real=$(l="${part}" awk '$1 == ENVIRON["l"] { print $3; exit }' <<< "${labels}")
         # diskid/DISK-<serial>p3: only the disk is on the list
         if [[ -z "${real}" && "${part}" =~ ^(.*)(p[0-9]+|s[0-9]+[a-h]?)$ ]]; then
-            real=$(awk -v l="${BASH_REMATCH[1]}" '$1 == l { print $3; exit }' <<< "${labels}")
+            real=$(l="${BASH_REMATCH[1]}" awk '$1 == ENVIRON["l"] { print $3; exit }' <<< "${labels}")
             real="${real:+${real}${BASH_REMATCH[2]}}"
         fi
         part="${real}"
@@ -284,7 +285,7 @@ _disk_of() {
     local part
     part=$(_real_part "$1")
     part="${part%.eli}"
-    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*$//' <<< "${part}"; fi
+    if [[ -n "${part}" ]]; then sed 's/[ps][0-9][0-9]*[a-h]*$//' <<< "${part}"; fi      # da0s2a as well
 }
 
 # _disk_of_pool <pool> — The disk its first device is on

@@ -81,7 +81,7 @@ remove_dry_run_dir() { if [[ -n "${_DRY_RUN_DIR}" ]]; then rm -rf "${_DRY_RUN_DI
 
 cleanup() {
     local rc=$?
-    stty echo </dev/tty 2>/dev/null || true
+    { stty echo </dev/tty; } 2>/dev/null || true
     remove_bundled_gum || true
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
