@@ -46,7 +46,7 @@ FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny 
 - Oficjalnie: https://www.freebsd.org/where/ → **Get FreeBSD** → **amd64**
 - Bezpośredni katalog (podstaw wersję na końcu ścieżki — `15.2/`, `14.5/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
 
-Wybierz wydanie **15.2**: cała instalacja (ZFS i UFS) sprawdzona 02.01.2027 w maszynie wirtualnej z prawdziwego memsticka. Na sprzęcie instalator był dotąd na 15.1 (ProBook 06.2026, X1 Titanium 08.2026). 14.x powinien obsłużyć, ale nikt tego na nośniku nie próbował (decyzja 02.11.2026, #14), a 15.0 nie ma już do pobrania. Plik: `FreeBSD-15.2-RELEASE-amd64-memstick.img` (pełny memstick; mini-memstick nie ma miejsca na distsety, #23). Wersji nie podajesz instalatorowi: `drm-kmod` bierze na 15.1 i 15.2 `drm-612`, a moduły jądra pochodzą z repozytorium zbudowanego dla tego wydania.
+Wybierz wydanie **15.2**: cała instalacja (ZFS i UFS) sprawdzona 02.01.2027 w maszynie wirtualnej z prawdziwego memsticka. Na sprzęcie instalator był dotąd na 15.1 (ProBook 06.2026, X1 Titanium 08.2026). 14.x powinien obsłużyć, ale nikt tego na nośniku nie próbował (decyzja 02.11.2026, #14); repozytoria nazywają się tam inaczej (`FreeBSD`, `FreeBSD-kmods`), więc przy `latest` zostałoby włączone także `quarterly`, a 15.0 nie ma już do pobrania. Plik: `FreeBSD-15.2-RELEASE-amd64-memstick.img` (pełny memstick; mini-memstick nie ma miejsca na distsety, #23). Wersji nie podajesz instalatorowi: `drm-kmod` bierze na 15.1 i 15.2 `drm-612`, a moduły jądra pochodzą z repozytorium zbudowanego dla tego wydania.
 
 #### Nagranie przez `dd` (Linux)
 
