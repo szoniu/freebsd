@@ -58,6 +58,7 @@ assert_eq "a server goes on" "goes on with latest" "$(_check none none latest)"
 touch "${T}/offline"; assert_eq "nobody can tell: goes on, as before" "goes on with latest" "$(_check kde ly latest)"; rm "${T}/offline"
 assert_eq "in neither branch: stops, and does not send anybody to the other one" "no" "$(out=$(_check mate lightdm latest); [[ "${out}" == DIED* && "${out}" != *PKG_BRANCH=* ]] && echo no || echo "${out}")"
 assert_eq "hyprland in neither branch: goes on, its phase says how to build it" "goes on with latest" "$(_check hyprland none latest)"
+assert_eq "--force goes past this check as well" "goes on with latest" "$(FORCE=1 _check kde ly latest)"
 NON_INTERACTIVE=0
 dialog_yesno() { echo "$2" > "${T}/question"; return "${ANSWER}"; }
 ANSWER=0; assert_eq "somebody is there and says yes: the other branch" "goes on with quarterly" "$(_check kde ly latest)"

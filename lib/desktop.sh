@@ -111,10 +111,12 @@ _other_branch() { if [[ "$1" == "latest" ]]; then echo "quarterly"; else echo "l
 
 # desktop_has_to_be_there — Before the disk is erased: stops when the desktop is not in the
 # chosen branch, or takes the other one when somebody says so. Goes on when nobody can tell,
-# and with Hyprland: its package comes and goes, desktop_install does without and says how to
-# build it.
+# with --force, and with Hyprland: its package comes and goes, desktop_install does without and
+# says how to build it.
 desktop_has_to_be_there() {
     local branch="${PKG_BRANCH:-${PKG_BRANCH_DEFAULT}}" other missing there why
+    if [[ "${DESKTOP_TYPE:-none}" == "none" ]]; then return 0; fi
+    einfo "Looking for ${DESKTOP_TYPE} in the package branch ${branch}..."
     if ! missing=$(desktop_missing_in "${branch}"); then
         ewarn "The repository does not say whether ${DESKTOP_TYPE} is in the branch ${branch}"
         return 0
@@ -133,7 +135,7 @@ desktop_has_to_be_there() {
     else
         why+=" The branch ${other} does not have all of it either, so ${DESKTOP_TYPE} cannot be installed today. Choose another desktop, or none and install it later."
     fi
-    if [[ "${DESKTOP_TYPE}" == "hyprland" ]]; then ewarn "${why}"; return 0; fi
+    if [[ "${DESKTOP_TYPE}" == "hyprland" || "${FORCE:-0}" == "1" ]]; then ewarn "${why}"; return 0; fi
     die "${why} Nothing was changed."
 }
 
