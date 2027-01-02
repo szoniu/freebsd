@@ -12,7 +12,8 @@ sprawdzone 02.01.2027 w maszynie wirtualnej z prawdziwym memstickiem 15.2, reszt
 1. **Kopia danych i drugi dysk odłączony,** jeśli są na nim ważne dane. Instalator zawsze kasuje cały wybrany dysk.
 2. **Pełny memstick 15.2** (nie mini), suma z `CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-amd64`. Secure Boot wyłączony.
 3. **Kabel albo USB-Ethernet.** Nośnik nie ma `base.txz`, więc bez sieci nie ma instalacji (VM).
-4. W menu nośnika `Shell`, potem `mount -uw /` **przed wszystkim innym** (VM: bez tego nie ma `git`, a DNS znika).
+4. W menu nośnika `Shell`, potem `mount -uw /` **przed wszystkim innym** (VM: bez tego `git` się nie zainstaluje) i kopia
+   `/tmp` do `/usr/local/tmp.bak` z README (bez niej znika DNS).
 5. `sh live-hw-check.sh` i przeczytaj FAIL-e (niżej). Dopiero potem `kldload i915kms` albo `kldload amdgpu`: konsola ma
    zamrugać i wrócić. Panika albo czarny ekran tutaj = nie instaluj, dysk jest nietknięty.
 6. W kreatorze:

@@ -22,8 +22,8 @@ readonly INSTALLER_NAME="FreeBSD TUI Installer"
 # Generated bsdinstall scripted-install file (preamble + setup script).
 : "${BSDINSTALL_SCRIPT:=}"
 
-# FreeBSD distribution sets. Media up to 14.x ship them in /usr/freebsd-dist. That of 15.1
-# has only the MANIFEST there: bsdinstall downloads them, into the new system.
+# FreeBSD distribution sets. Media up to 14.x ship them in /usr/freebsd-dist. Those of
+# 15.1 and 15.2 have only the MANIFEST there: bsdinstall downloads them, into the new system.
 : "${DIST_DIR:=/usr/freebsd-dist}"
 readonly DIST_DEFAULT="kernel.txz base.txz"
 # Optional network dist site (only used if a required set is missing locally).
@@ -47,7 +47,7 @@ readonly GPT_TYPE_FREEBSD_BOOT="freebsd-boot"
 : "${ZFS_POOL_OPTS_DEFAULT:=-O compression=lz4 -O atime=off}"
 
 # drm-kmod metaport auto-selects the DRM version matching the running kernel
-# (14.x -> drm-61-kmod, 15.0 -> drm-66-kmod, 15.1 -> drm-612-kmod). Keep the metaport as the default.
+# (14.x -> drm-61-kmod, 15.0 -> drm-66-kmod, 15.1 and 15.2 -> drm-612-kmod). Keep the metaport as the default.
 : "${DRM_KMOD_PKG:=drm-kmod}"
 
 # AMD Phoenix (Radeon 780M / gfx1103) firmware flavor split-packages. A missing

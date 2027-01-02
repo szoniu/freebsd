@@ -21,7 +21,7 @@ Wierny port **rodziny instalatorów szoniu** (bliźniacze: `alpine`, `chimeraos`
 > - **wybrany dysk to nośnik, z którego działa,** albo nazwa w pliku ustawień nie jest nazwą całego dysku;
 > - **plik ustawień prosi o dual-boot** (`PARTITION_SCHEME` inny niż `auto`): ta wersja zawsze kasuje cały dysk;
 > - **dysk nie jest pusty, a nikt nie potwierdził kasowania:** `--install` pokazuje dysk z modelem i numerem seryjnym i czeka na wpisanie `YES`. Z `--non-interactive` odmawia, chyba że dodasz `--erase <dysk>`;
-> - **wybierasz ZFS, na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (inne wydanie FreeBSD niż 15.1): nie wiadomo, którą partycję by sformatował. UFS tego nie dotyczy.
+> - **wybierasz ZFS, na innym dysku jest FreeBSD albo partycja EFI o etykiecie `efiboot0`, a `zfsboot` na nośniku jest inny niż znany instalatorowi** (inne wydanie FreeBSD niż 15.1 i 15.2): nie wiadomo, którą partycję by sformatował. UFS tego nie dotyczy.
 >
 > **System zainstalowany starszą wersją** ma wymianę po nazwie dysku (`grep swap /etc/fstab` pokazuje np. `/dev/nda0p3`). Zanim dołożysz drugi dysk, zamień wpis na etykietę: `gpart modify -i 3 -l wymiana-moj nda0`, potem w `/etc/fstab` `/dev/gpt/wymiana-moj`, a przy szyfrowanej `/dev/gpt/wymiana-moj.eli`. Numer partycji sprawdź przez `gpart show -p`.
 > Po awarii używaj `--resume`: `--install` zaczyna od nowa.
@@ -41,12 +41,12 @@ Cztery rzeczy, które musisz załatwić PRZED włożeniem pendrive'a, bo przy ta
 
 ### 1. Przygotuj bootowalny pendrive (memstick)
 
-FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick, na którym brakuje miejsca. **Internet jest potrzebny także z pełnym:** nośnik 15.1 nie ma już `base.txz` i `kernel.txz` (baza leży na nim w pakietach, których ten instalator nie używa), więc instalator pobiera je z `download.freebsd.org`:
+FreeBSD rozprowadza obraz **`*-memstick.img`** (NIE plik ISO). Pobierz **pełny memstick amd64** — nie mini-memstick, na którym brakuje miejsca. **Internet jest potrzebny także z pełnym:** nośnik 15.1 i 15.2 nie ma już `base.txz` i `kernel.txz` (baza leży na nim w pakietach, których ten instalator nie używa), więc instalator pobiera je z `download.freebsd.org`:
 
 - Oficjalnie: https://www.freebsd.org/where/ → **Get FreeBSD** → **amd64**
-- Bezpośredni katalog (podstaw wersję na końcu ścieżki — `14.3/`, `15.0/`, `15.1/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
+- Bezpośredni katalog (podstaw wersję na końcu ścieżki — `15.2/`, `14.5/`): https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/
 
-Wybierz wydanie **15.1** — jedyne sprawdzone w terenie (ProBook 06.2026, X1 Titanium 08.2026). 14.x i 15.0 instalator powinien obsłużyć, ale nie był na nich testowany na nośniku (decyzja 02.11.2026, #14). Plik: `FreeBSD-15.1-RELEASE-amd64-memstick.img` (pełny memstick — mini-memstick nie ma miejsca na distsety, #23). Wersji nie musisz nigdzie podawać instalatorowi — `drm-kmod` sam dobiera sterownik pod uruchomiony kernel (14.x → `drm-61`, 15.0 → `drm-66`, **15.1 → `drm-612`**).
+Wybierz wydanie **15.2**: cała instalacja (ZFS i UFS) sprawdzona 02.01.2027 w maszynie wirtualnej z prawdziwego memsticka. Na sprzęcie instalator był dotąd na 15.1 (ProBook 06.2026, X1 Titanium 08.2026). 14.x powinien obsłużyć, ale nikt tego na nośniku nie próbował (decyzja 02.11.2026, #14), a 15.0 nie ma już do pobrania. Plik: `FreeBSD-15.2-RELEASE-amd64-memstick.img` (pełny memstick; mini-memstick nie ma miejsca na distsety, #23). Wersji nie podajesz instalatorowi: `drm-kmod` bierze na 15.1 i 15.2 `drm-612`, a moduły jądra pochodzą z repozytorium zbudowanego dla tego wydania.
 
 #### Nagranie przez `dd` (Linux)
 
@@ -69,13 +69,13 @@ sudo umount /dev/sdX*    # podstaw swoje sdX; gwiazdka = wszystkie partycje
 **3. Zapisz obraz** (podstaw `sdX`; `conv=fsync` wymusza zrzut na dysk przed końcem):
 
 ```bash
-sudo dd if=FreeBSD-15.1-RELEASE-amd64-memstick.img of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=FreeBSD-15.2-RELEASE-amd64-memstick.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 Jeśli pobrałeś skompresowane `.img.xz`, rozpakuj w locie (bez rozpakowywania na dysk):
 
 ```bash
-xzcat FreeBSD-15.1-RELEASE-amd64-memstick.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+xzcat FreeBSD-15.2-RELEASE-amd64-memstick.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 **4. Dosynchronizuj i sprawdź.** `sync` opróżnia bufory; `lsblk` powinno teraz pokazać partycje FreeBSD na pendrive:
@@ -172,7 +172,7 @@ git clone https://github.com/szoniu/freebsd.git /tmp/installer
 Pułapki:
 
 - **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`** (`/etc/resolv.conf` to dowiązanie do `/tmp/bsdinstall_etc/`), jeśli nie skopiujesz go z powrotem — krok 1 to robi. Bez kopii `pkg` kończy się na „Transient resolver failure”. Ratunek: `umount /tmp` i krok 1 jeszcze raz.
-- **`pkg install` mówi „PRE-INSTALL script failed” i nie ma `git`:** pominięty krok 0. `mount -uw /`, potem `pkg install -y git`.
+- **`pkg install` mówi „PRE-INSTALL script failed” i nie ma `git`:** pominięty krok 0. `mount -uw /`, potem `pkg install -y git`. Same „POST-INSTALL script failed” z „indexinfo: not found” nic nie psują (spis stron `info`).
 - **`/var` na live media to ciasny tmpfs**, a `pkg` domyślnie pisze tam katalog repo (`/var/db/pkg`) i cache (`/var/cache/pkg`). Duży katalog binarnego repo (zwł. 15.x) go przepełnia → `pkg: ... database or disk is full`. Krok 3 przekierowuje `PKG_DBDIR`/`PKG_CACHEDIR` na większy tmpfs (`/usr/local`). Te zmienne dotyczą TYLKO bootstrapu live — instalator odcina je w nowym systemie (`chroot_pkg` i skrypt dla `bsdinstall`), więc baza pakietów targetu zawsze ląduje w jego `/var/db/pkg`.
 - `bash`/`gum`/`git` lądują w **`/usr/local/bin`**, nie `/bin` — dlatego każdy skrypt ma shebang `#!/usr/bin/env bash`. Plików `lib/*.sh` nie uruchamiaj wprost; są *source'owane*.
 - Konsola vt(4) renderuje 16 kolorów; `gum` degraduje się łagodnie, ale wymaga **locale UTF-8** (krok 4).
@@ -258,7 +258,7 @@ Każdy profil graficzny ciągnie `xorg`/`wayland` + `drm-kmod` i włącza `dbus`
 
 > **Pulpitu nie ma dziś w gałęzi pakietów?** To się zdarza: 02.01.2027 w `latest` nie było `kde` ani `gnome`, a w `quarterly` nie było `lxqt`. Kreator pyta repozytorium po wyborze gałęzi i mówi, która go ma; `--install` sprawdza to samo przed skasowaniem dysku.
 
-> **Klawiatura ekranu logowania** jest taka jak konsoli (`/usr/local/etc/X11/xorg.conf.d/00-keyboard.conf`, dla SDDM także `sddm_xkb_layout` w `rc.conf`). Kompozytory Wayland mają własne ustawienie układu. **Bez sterownika grafiki** (GPU „none” albo nierozpoznane) X11 rysuje w buforze UEFI przez `20-scfb.conf`; usuń ten plik, gdy sterownik zacznie działać.
+> **Klawiatura ekranu logowania** jest taka jak konsoli dla map z listy kreatora; dla mapy wpisanej ręcznie zostaje amerykańska, a przepis jest w `/root/POST-INSTALL-NOTES.txt` (`/usr/local/etc/X11/xorg.conf.d/00-keyboard.conf`, dla SDDM także `sddm_xkb_layout` w `rc.conf`). Kompozytory Wayland mają własne ustawienie układu. **Bez sterownika grafiki** (GPU „none” albo nierozpoznane) X11 rysuje w buforze UEFI przez `20-scfb.conf`; usuń ten plik, gdy sterownik zacznie działać.
 
 > **COSMIC** (System76) jeszcze **NIE** w menu: w portach jest tylko `cosmic-comp` (sam kompozytor), brak `cosmic-session`/panelu/greetera → nie daje używalnej sesji. Dodanie zaplanowane, gdy pełna sesja trafi do binarnego pkg (TODO w `docs/DESIGN.md` §4).
 >

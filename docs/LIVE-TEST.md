@@ -13,7 +13,7 @@
 | **GPD Pocket 4** | **KABEL / USB-Ethernet** (`ure`/`cdce`) — WiFi MT7922 NIE działa (BLOCKER) | USB | ekran live + loader **bokiem** (brak rotacji konsoli) — to normalne |
 | **Surface** Laptop/Book/Studio | wg chipu (AX200/AX201 częściowo; QCA6174 = USB dongle) | **zewn. USB kbd+mysz** — wbudowana przez SAM = martwa | Snapdragon (ARM64) = instalator ODMÓWI (amd64-only) |
 
-Nośnik: **FreeBSD 14.x RELEASE memstick** (pierwszy wybór, najdojrzalsze sterowniki). 15.0/15.1 jako „newest base".
+Nośnik: **FreeBSD 15.2 RELEASE memstick**, pełny (w maszynie wirtualnej sprawdzony cały, na sprzęcie dotąd 15.1). 14.x nikt jeszcze nie próbował.
 
 ## 1. Bootstrap live media → instalator (jako root w Live Shell)
 

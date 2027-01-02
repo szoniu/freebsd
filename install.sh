@@ -220,12 +220,12 @@ preflight_checks() {
             if [[ "${FORCE}" == "1" ]]; then ewarn "No network (forced)"
             else die "Network connectivity required — bootstrap via wired/USB-Ethernet on devices without a working WiFi driver"; fi
         fi
-        # The memsticks up to 14.x ship base.txz/kernel.txz in ${DIST_DIR}; that of 15.1,
-        # the full one as well, has only MANIFEST there. When base.txz is absent, bsdinstall must FETCH the dist set over the network (the generated
+        # The memsticks up to 14.x ship base.txz/kernel.txz in ${DIST_DIR}; those of 15.1 and 15.2,
+        # the full ones as well, have only MANIFEST there. When base.txz is absent, bsdinstall must FETCH the dist set over the network (the generated
         # preamble pins BSDINSTALL_DISTSITE so this stays non-interactive). Warn up
         # front rather than failing late at distextract ("Failed to open kernel.txz").
         if [[ ! -s "${DIST_DIR}/base.txz" ]]; then
-            ewarn "No base.txz in ${DIST_DIR} (the medium of 15.1 has none) — base.txz and kernel.txz will be fetched from download.freebsd.org. Ensure wired connectivity."
+            ewarn "No base.txz in ${DIST_DIR} (the media since 15.1 have none) — base.txz and kernel.txz will be fetched from download.freebsd.org. Ensure wired connectivity."
         fi
         if ! check_dependencies; then
             if [[ "${FORCE}" == "1" ]]; then ewarn "Missing deps (forced)"
