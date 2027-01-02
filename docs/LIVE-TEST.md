@@ -21,10 +21,13 @@ Sieć wired (dobierz interfejs z `ifconfig -l`):
 ```
 dhclient em0
 ```
-Writable `/usr/local` + `/tmp` (media RO) — zachowaj resolv.conf PRZED remountem `/tmp` (inaczej go wymaże):
+Nośnik do zapisu (bez tego nie zainstaluje się `git`), większe `/usr/local` i `/tmp`; resolv.conf zachowaj PRZED remountem `/tmp` (inaczej go wymaże):
 ```
+mount -uw /
 mount -t tmpfs -o size=1g tmpfs /usr/local
-mkdir -p /tmp.bak && cp -a /tmp/. /tmp.bak/ && mount -t tmpfs -o size=512m tmpfs /tmp && cp -a /tmp.bak/. /tmp/
+mkdir -p /usr/local/tmp.bak && cp -a /tmp/. /usr/local/tmp.bak/
+mount -t tmpfs -o size=512m tmpfs /tmp
+cp -a /usr/local/tmp.bak/. /tmp/ && rm -rf /usr/local/tmp.bak
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
 ```
 pkg + warstwa shell (TMPDIR na writable tmpfs) + locale dla gum na vt(4):

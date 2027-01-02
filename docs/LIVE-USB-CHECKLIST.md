@@ -4,6 +4,27 @@
 > [DAILY-DRIVER-AUDIT.md](DAILY-DRIVER-AUDIT.md)). Bootstrap live media, pętla fix→pull→re-run
 > i „co wysłać gdy padnie" są w [LIVE-TEST.md](LIVE-TEST.md) — ten plik ich NIE dubluje.
 
+## Pierwsza instalacja na sprzęcie: kolejność
+
+Bootstrap nośnika jest w [README](../README.md) (kroki 1–4), tu tylko to, czego łatwo nie zauważyć. Kroki oznaczone „VM”
+sprawdzone 02.01.2027 w maszynie wirtualnej z prawdziwym memstickiem 15.2, reszta czeka na sprzęt.
+
+1. **Kopia danych i drugi dysk odłączony,** jeśli są na nim ważne dane. Instalator zawsze kasuje cały wybrany dysk.
+2. **Pełny memstick 15.2** (nie mini), suma z `CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-amd64`. Secure Boot wyłączony.
+3. **Kabel albo USB-Ethernet.** Nośnik nie ma `base.txz`, więc bez sieci nie ma instalacji (VM).
+4. W menu nośnika `Shell`, potem `mount -uw /` **przed wszystkim innym** (VM: bez tego nie ma `git`, a DNS znika).
+5. `sh live-hw-check.sh` i przeczytaj FAIL-e (niżej). Dopiero potem `kldload i915kms` albo `kldload amdgpu`: konsola ma
+   zamrugać i wrócić. Panika albo czarny ekran tutaj = nie instaluj, dysk jest nietknięty.
+6. W kreatorze:
+   - dysk poznaj po **modelu i numerze seryjnym**, nie po nazwie;
+   - karta graficzna ma być rozpoznana z nazwy albo jako „unnamed device” z właściwym producentem; `unknown` = wybierz
+     producenta ręcznie, inaczej sterownik się nie wczyta;
+   - gałąź pakietów: gdy pulpitu nie ma dziś w `latest`, kreator sam powie i zaznaczy drugą (VM).
+7. Po restarcie, **zanim zaczniesz ustawiać pulpit**: `kldstat | grep -E 'i915kms|amdgpu'`, `ls /dev/dri`,
+   `swapinfo`, `efibootmgr | grep FreeBSD`, `pkg check -sa`, `cat /root/POST-INSTALL-NOTES.txt`.
+8. Na laptopie: `acpiconf -s 3` i powrót (ekran, klawiatura, Wi-Fi), jasność, touchpad.
+9. Zapisz wynik w zgłoszeniu: model, `pciconf -lv`, co z listy nie przeszło.
+
 ## Krok 0: diagnostyka read-only — `tests/live-hw-check.sh`
 
 Skrypt jest **POSIX `/bin/sh`** — działa na gołym live memsticku **bez** bootstrapu pkg/bash
@@ -83,7 +104,7 @@ grafiki/WiFi dziedziczy z jego field-testu. Różnice, które bolą:
   GPU HANG → drm-66-kmod), AX201 PASS (iwlwifi, a/b/g/n/ac od 14.3; BT martwy),
   SOF WARN (DMIC — mikrofon wewnętrzny martwy na zawsze).
 - [ ] **S3 (unknown!):** `sysctl hw.acpi.supported_sleep_state` — ASUS-y z ery TGL
-  bywają s0ix-only; brak S3 = **zero suspendu** do wejścia s2idle (~15.2). To może być
+  bywają s0ix-only; brak S3 = **zero suspendu** (s2idle nie ma także w 15.2). To może być
   powód, żeby zostać przy ProBooku.
 - [ ] **Głośniki** (unknown): `cat /dev/sndstat` + test playback (jack powinien działać).
 - [ ] **Gesty**: probe-kmods + libinput debug-events → `GESTURE_SWIPE_BEGIN` na 3 palce

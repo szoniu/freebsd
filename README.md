@@ -95,14 +95,14 @@ Zobaczysz partycje typu `efi` i `FreeBSD_Install` — wtedy pendrive jest gotowy
 - Wybierz **UEFI** (nie Legacy/CSM), chyba że celowo instalujesz w trybie BIOS.
 - **Snapdragon / ARM64** (Surface Pro 11. gen, Laptop 7. gen): instalator wykryje i **ODMÓWI** — jest tylko amd64.
 
-W menu bootloadera FreeBSD **nie wciskaj nic** — pozwól odliczyć (opcja 1, Multi-user/Install). Gdy pojawi się menu instalatora `[ Install ] [ Shell ] [ Live CD ]`, wybierz **`Shell`** — to właściwy live shell (`#`), w którym robisz bootstrap (krok 4).
+W menu bootloadera FreeBSD **nie wciskaj nic** — pozwól odliczyć (opcja 1, Multi-user/Install). Gdy pojawi się menu instalatora `[ Install ] [ Shell ] [ Live System ]`, wybierz **`Shell`** — to właściwy live shell (`#`), w którym robisz bootstrap (krok 4).
 
 > **„Gdzie jestem?" — nie pomyl promptów.** Jeśli zobaczysz `OK`, to **NIE** live shell, tylko prompt **loadera** (forth) — wpadasz w niego, wybierając „Escape to loader prompt"; uniksowe komendy dają tam „unknown command". Wpisz **`boot`**, żeby dokończyć start, potem wybierz `Shell`.
 >
 > | Prompt | Gdzie jesteś | Co zrobić |
 > |---|---|---|
 > | `OK` | loader (forth), przed startem OS | `boot` |
-> | menu `[Install] [Shell] [Live CD]` | bsdinstall | wybierz `Shell` |
+> | menu `[Install] [Shell] [Live System]` | bsdinstall | wybierz `Shell` |
 > | `#` | live shell (root) | tu robisz bootstrap (krok 4) |
 
 ### 3. Połącz się z internetem — KABLEM
@@ -142,11 +142,14 @@ Z maszyny dev: `ssh root@<IP-targetu>`. **Odpalaj instalator w `tmux`** (doinsta
 Live media FreeBSD ma root **tylko do odczytu**, tylko `/bin/sh` (ash, *nie* bash), `pkg` niezbootstrapowany i pusty/RO `/usr/local`. Trzeba położyć zapisywalną nakładkę i zbootstrapować warstwę shell:
 
 ```sh
-# 1) /usr/local i /tmp zapisywalne (media RO), ZACHOWUJĄC resolv.conf:
+# 0) Nośnik do zapisu: bez tego pakiet git się nie zainstaluje (zakłada konto w /etc):
+mount -uw /
+
+# 1) Większe /usr/local i /tmp, ZACHOWUJĄC resolv.conf (leży w /tmp):
 mount -t tmpfs -o size=1g tmpfs /usr/local
-mkdir -p /tmp.bak && cp -a /tmp/. /tmp.bak/
+mkdir -p /usr/local/tmp.bak && cp -a /tmp/. /usr/local/tmp.bak/
 mount -t tmpfs -o size=512m tmpfs /tmp
-cp -a /tmp.bak/. /tmp/
+cp -a /usr/local/tmp.bak/. /tmp/ && rm -rf /usr/local/tmp.bak
 
 # 2) DNS:
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
@@ -168,7 +171,8 @@ git clone https://github.com/szoniu/freebsd.git /tmp/installer
 
 Pułapki:
 
-- **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`**, jeśli nie skopiujesz go z powrotem — krok 1 to robi. Gdy DNS padnie później, po prostu dodaj linię nameserver ponownie.
+- **Remount `/tmp` jako tmpfs WYMAZUJE `resolv.conf`** (`/etc/resolv.conf` to dowiązanie do `/tmp/bsdinstall_etc/`), jeśli nie skopiujesz go z powrotem — krok 1 to robi. Bez kopii `pkg` kończy się na „Transient resolver failure”. Ratunek: `umount /tmp` i krok 1 jeszcze raz.
+- **`pkg install` mówi „PRE-INSTALL script failed” i nie ma `git`:** pominięty krok 0. `mount -uw /`, potem `pkg install -y git`.
 - **`/var` na live media to ciasny tmpfs**, a `pkg` domyślnie pisze tam katalog repo (`/var/db/pkg`) i cache (`/var/cache/pkg`). Duży katalog binarnego repo (zwł. 15.x) go przepełnia → `pkg: ... database or disk is full`. Krok 3 przekierowuje `PKG_DBDIR`/`PKG_CACHEDIR` na większy tmpfs (`/usr/local`). Te zmienne dotyczą TYLKO bootstrapu live — instalator odcina je w nowym systemie (`chroot_pkg` i skrypt dla `bsdinstall`), więc baza pakietów targetu zawsze ląduje w jego `/var/db/pkg`.
 - `bash`/`gum`/`git` lądują w **`/usr/local/bin`**, nie `/bin` — dlatego każdy skrypt ma shebang `#!/usr/bin/env bash`. Plików `lib/*.sh` nie uruchamiaj wprost; są *source'owane*.
 - Konsola vt(4) renderuje 16 kolorów; `gum` degraduje się łagodnie, ale wymaga **locale UTF-8** (krok 4).
@@ -261,7 +265,7 @@ Każdy profil graficzny ciągnie `xorg`/`wayland` + `drm-kmod` i włącza `dbus`
 Gdy `hw.acpi.battery.units > 0`, po quirkach urządzeń odpala się dedykowana faza konfigurująca system pod laptopa:
 
 - **Zarządzanie energią:** `powerd_enable=YES` (adaptive na baterii, hiadaptive na AC) + `performance_cx_lowest=C2` / `economy_cx_lowest=Cmax`.
-- **Suspend / klapa:** jeśli firmware wspiera **S3** (`hw.acpi.supported_sleep_state`) i instalujesz desktop → `hw.acpi.lid_switch_state=S3` (zamknięcie klapy usypia) + `devfs.conf` daje grupie `operator` dostęp do `/dev/acpi`, żeby power-menu robiło `acpiconf -s 3` bez roota. **Brak S3 = głośna notka** — nowe laptopy (s0ix-only) nie mają suspendu na FreeBSD do czasu wejścia s2idle (~15.2); na ThinkPadach sprawdź w BIOS `Sleep State = "Linux"`. Przy `DESKTOP_TYPE=none` (laptop-serwer) klapa NIE usypia.
+- **Suspend / klapa:** jeśli firmware wspiera **S3** (`hw.acpi.supported_sleep_state`) i instalujesz desktop → `hw.acpi.lid_switch_state=S3` (zamknięcie klapy usypia) + `devfs.conf` daje grupie `operator` dostęp do `/dev/acpi`, żeby power-menu robiło `acpiconf -s 3` bez roota. **Brak S3 = głośna notka** — nowe laptopy (s0ix-only) nie mają suspendu na FreeBSD (s2idle nie ma także w 15.2); na ThinkPadach sprawdź w BIOS `Sleep State = "Linux"`. Przy `DESKTOP_TYPE=none` (laptop-serwer) klapa NIE usypia.
 - **Touchpad:** `kld_list+="ig4 iichid"` (HID-over-I2C — warunek pełnego multitoucha/gestów) + `hw.psm.synaptics_support=1` dla touchpadów PS/2.
 - **Backlight:** reguła devfs dająca grupie `video` dostęp do `/dev/backlight/*` — klawisze jasności działają z sesji usera (`backlight(8)`).
 - **ThinkPad:** wykrycie po SMBIOS → `kld_list+=acpi_ibm` (hotkeys, wentylator, LED).

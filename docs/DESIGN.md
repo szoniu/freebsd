@@ -318,11 +318,12 @@ Live ISO/memstick: root READ-ONLY, tylko `/bin/sh` (ash, NIE bash), pkg NIE zboo
 # 0) sieć wired (WiFi Pocket4/Surface może nie mieć drivera → użyj kabla/USB-Ethernet):
 ifconfig -l
 dhclient em0                                    # igb0/re0/ure0 wg sprzętu
-# 1) writable /usr/local i /tmp (media RO), zachowaj resolv.conf:
+# 1) nośnik do zapisu (pakiet git zakłada konto w /etc), większe /usr/local i /tmp, zachowaj resolv.conf:
+mount -uw /
 mount -t tmpfs -o size=1g tmpfs /usr/local
-mkdir -p /tmp.bak && cp -a /tmp/. /tmp.bak/
+mkdir -p /usr/local/tmp.bak && cp -a /tmp/. /usr/local/tmp.bak/
 mount -t tmpfs -o size=512m tmpfs /tmp
-cp -a /tmp.bak/. /tmp/
+cp -a /usr/local/tmp.bak/. /tmp/ && rm -rf /usr/local/tmp.bak
 # 2) DNS:
 [ -s /etc/resolv.conf ] || echo 'nameserver 1.1.1.1' > /etc/resolv.conf
 # 3) pkg bootstrap + warstwa shell (TMPDIR na writable tmpfs):
