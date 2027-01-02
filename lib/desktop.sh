@@ -214,6 +214,88 @@ fi
 '
 }
 
+# _xkb_layout <keymap of the console> — The same keyboard as Xorg calls it. Nothing when it is
+# not one of the wizard's: the two lists have different names, and a guess would be worse.
+_xkb_layout() {
+    case "${1%.kbd}" in
+        us|pl|de|fr|es|it|br|jp) echo "${1%.kbd}" ;;
+        uk) echo "gb" ;;
+        ru) echo "us,ru" ;;      # user names have Latin letters
+        *)  echo "" ;;
+    esac
+}
+
+# _setup_x11_keyboard <display manager> — The keyboard of the console for the login screen and
+# the desktop. It was the American one: a password with "ł" did not fit, and AltGr was Alt
+# there, so that the letter pressed the button Sleep (FreeBSD 15.2, 02.01.2027).
+_setup_x11_keyboard() {
+    local dm="$1" keymap="${KEYMAP:-us.kbd}" layout options=""
+    layout=$(_xkb_layout "${keymap}")
+    if [[ "${layout}" == "us" ]]; then return 0; fi
+    if [[ -z "${layout}" ]]; then
+        ewarn "No Xorg layout is known for ${keymap}: the login screen has the American keyboard"
+        _quirk_note_init
+        _quirk_note_append <<NOTE
+
+=== Keyboard of the login screen and the desktop ===
+
+The console has ${keymap}. Xorg has other names for its layouts, and the installer does not
+know the one for this: the login screen has the American keyboard. To change it, put the
+layout (see /usr/local/share/X11/xkb/rules/base.lst) into
+/usr/local/etc/X11/xorg.conf.d/00-keyboard.conf:
+
+  Section "InputClass"
+      Identifier "keyboard of the system"
+      MatchIsKeyboard "on"
+      Option "XkbLayout" "LAYOUT"
+  EndSection
+
+and with SDDM as well:  sysrc sddm_xkb_layout=LAYOUT
+NOTE
+        return 0
+    fi
+    if [[ "${layout}" == *,* ]]; then options=$'\n    Option "XkbOptions" "grp:alt_shift_toggle"'; fi
+    try "Setting the Xorg keyboard layout (${layout})" chroot_sh "mkdir -p /usr/local/etc/X11/xorg.conf.d
+cat > /usr/local/etc/X11/xorg.conf.d/00-keyboard.conf <<'XKB'
+# By the FreeBSD installer, after the keymap of the console (${keymap})
+Section \"InputClass\"
+    Identifier \"keyboard of the system\"
+    MatchIsKeyboard \"on\"
+    Option \"XkbLayout\" \"${layout}\"${options}
+EndSection
+XKB"
+    # Its script Xsetup runs setxkbmap when it starts, with "us" when this is not set
+    if [[ "${dm}" == "sddm" ]]; then
+        try "Setting the keyboard layout of SDDM (${layout})" chroot_sh "sysrc sddm_xkb_layout=${layout}"
+    fi
+}
+
+# _setup_x11_framebuffer — A picture without a graphics driver: for "none", and for a card the
+# installer has none for. Left to itself Xorg stops at "Cannot run in framebuffer mode. Please
+# specify busIDs for all framebuffer devices". With UEFI only: BIOS has no such framebuffer,
+# there it takes the driver vesa.
+_setup_x11_framebuffer() {
+    case "${GPU_VENDOR:-unknown}" in none|unknown) ;; *) return 0 ;; esac
+    if ! is_efi; then return 0; fi
+    try "Setting Xorg to the framebuffer (no graphics driver)" chroot_sh 'mkdir -p /usr/local/etc/X11/xorg.conf.d
+cat > /usr/local/etc/X11/xorg.conf.d/20-scfb.conf <<"SCFB"
+# By the FreeBSD installer: this system has no graphics driver. Delete this file when it has.
+Section "Device"
+    Identifier "framebuffer of the firmware"
+    Driver "scfb"
+EndSection
+SCFB'
+    _quirk_note_init
+    _quirk_note_append <<'NOTE'
+
+=== Graphics without a driver ===
+
+No graphics driver was installed, so Xorg draws into the framebuffer of the firmware: one
+resolution, no acceleration, no Wayland. When a driver works later (kldload, then ls /dev/dri),
+delete /usr/local/etc/X11/xorg.conf.d/20-scfb.conf, or Xorg will not use it.
+NOTE
+}
+
 # _install_network_gui — a desktop with no way to join a WiFi network is not a
 # desktop (issue #24). FreeBSD has no NetworkManager, so Plasma ships no network
 # module: after install the only route to WiFi was hand-editing
@@ -305,6 +387,11 @@ desktop_install() {
     if [[ ${#dm_pkgs[@]} -gt 0 ]]; then
         try "Installing display manager (${dm})" \
             chroot_pkg "${dm_pkgs[@]}"
+    fi
+
+    if ! _de_is_wayland "${desktop}"; then
+        _setup_x11_keyboard "${dm}"
+        _setup_x11_framebuffer
     fi
 
     # procfs for GNOME/Cinnamon/LXQt/MATE.
