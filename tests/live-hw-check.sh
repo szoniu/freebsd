@@ -64,7 +64,11 @@ fail() {
 # lib/hardware.sh — keep the two in sync.
 _pci_class_devices() {
     pciconf -lv 2>/dev/null | awk -v cpat="$1" '
+        # One that is not in the list of FreeBSD has no line with its name
+        function unnamed() { if (cur==1) printf "%s %s unnamed device\n", cvid, cdid; cur=0 }
+        END { unnamed() }
         /^[a-zA-Z].*@pci[0-9]+:/ {
+            unnamed()
             line=$0; want=(line ~ "class=" cpat)
             vid=""; did=""
             if (match(line, /vendor=0x[0-9a-fA-F]+/)) vid=substr(line, RSTART+9, 4)

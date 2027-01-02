@@ -25,8 +25,11 @@ _pci_emit_class() {
     local class_pat="$1"
     pciconf -lv 2>/dev/null | awk -v cpat="${class_pat}" '
         # selector line, e.g.  vgapci0@pci0:0:2:0:  class=0x030000 ...
+        # One that is not in the list of FreeBSD has no line with its name
+        function unnamed() { if (cur==1) printf "%s %s %s unnamed device\n", cbus, cvid, cdid; cur=0 }
+        END { unnamed() }
         /^[a-zA-Z].*@pci[0-9]+:/ {
-            # flush previous device if it matched and had no name line
+            unnamed()
             sel=$1; line=$0; want=(line ~ "class="cpat)
             vid=""; did=""
             if (match(line, /vendor=0x[0-9a-fA-F]+/))  vid=substr(line, RSTART+9, 4)
