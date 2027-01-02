@@ -86,7 +86,9 @@ assert_eq "…without a window" "no" "$([[ -e "${T}/window" ]] && echo yes || ec
 sed -n '/"x11-wm\/niri"/p' "${T}/latest" | sed 's/niri/hyprland/g' >> "${T}/quarterly"
 ANSWER=1; assert_eq "hyprland only in the other one: who says no keeps the branch, and builds it" "latest" "$(_wizard hyprland none)"
 ANSWER=0; assert_eq "…who says yes gets the other one" "quarterly" "$(_wizard hyprland none)"
-ANSWER=1; assert_eq "--force: the same for every desktop" "latest" "$(FORCE=1 _wizard kde ly)"
+ANSWER=1; rm -f "${T}/question"; assert_eq "--force: the same for every desktop" "latest" "$(FORCE=1 _wizard kde ly)"
+assert_eq "…and it says that the installation stops there" "yes" "$(grep -q 'stops at the desktop' "${T}/question" && echo yes || echo no)"
+ANSWER=128; assert_eq "Esc is no answer: back to the list, where the other one is marked" "quarterly" "$(_wizard hyprland none)"
 assert_eq "in neither branch: the choice stays with the person, the window says so once" "latest" "$(_wizard mate lightdm)"
 touch "${T}/offline-quarterly"; w=$(_wizard kde ly); rm "${T}/offline-quarterly"
 assert_eq "the other branch does not answer: said in the window, and the choice stays" "latest yes" "${w} $(grep -q 'could not be asked' "${T}/window" && echo yes || echo no)"
@@ -119,7 +121,7 @@ assert_eq "yes: pkg of the new system asks the other branch" "install x11/kde fr
 assert_eq "…before the first package, and those of the old one are replaced" "pkg update from quarterly|pkg upgrade from quarterly" "$(head -2 "${T}/order" | paste -sd'|' -)"
 touch "${T}/no-network"; _phase latest kde; rm "${T}/no-network"
 assert_eq "the packages could not be replaced: the old branch is back, so that --resume asks again" "latest" "$(sed -n 's/.*(PKG_BRANCH=\([a-z]*\)).*/\1/p' "${MOUNTPOINT}${PKG_REPO_CONF}")"
-assert_eq "…and nothing is left next to it" "FreeBSD.conf" "$(ls "${MOUNTPOINT}$(dirname "${PKG_REPO_CONF}")" | paste -sd' ' -)"
+assert_eq "…and nothing of the change is left next to it" "FreeBSD.conf" "$(ls "${MOUNTPOINT}$(dirname "${PKG_REPO_CONF}")" | paste -sd' ' -)"
 # Ctrl-C in the middle: the file names the new branch already, the one from before lies next to it
 _cut_off() { _emit_pkg_repo_conf latest | sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" | sh; mv "${MOUNTPOINT}${PKG_REPO_CONF}" "${MOUNTPOINT}${PKG_REPO_CONF}.before"; _emit_pkg_repo_conf quarterly | sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" | sh; }
 AFTER_BASE=_cut_off; ANSWER=0; _phase latest kde

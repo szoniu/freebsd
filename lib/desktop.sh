@@ -163,7 +163,7 @@ _offer_other_branch() {
     # All of them from one branch: a library of the other one may be too new for the desktop.
     # One step: with the new branch named in the file and the packages still of the old one,
     # --resume would find the desktop there and not ask again.
-    try "Changing the new system to the package branch ${other}" chroot_sh "cp -p ${PKG_REPO_CONF} ${PKG_REPO_CONF}.before
+    try "Changing the new system to the package branch ${other}" chroot_sh "cp -p ${PKG_REPO_CONF} ${PKG_REPO_CONF}.copy && mv ${PKG_REPO_CONF}.copy ${PKG_REPO_CONF}.before || exit 1
 $(_emit_pkg_repo_conf "${other}")
 export ASSUME_ALWAYS_YES=yes
 if pkg update -f && pkg upgrade -fy; then rm -f ${PKG_REPO_CONF}.before

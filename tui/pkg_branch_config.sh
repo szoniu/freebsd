@@ -55,10 +55,16 @@ screen_pkg_branch_config() {
         if ! there=$(desktop_missing_in "${other}"); then
             about_other="could not be asked"
         elif [[ -z "${there}" ]]; then
-            # Where the installation goes on without it, the choice stays with the person
+            # Where the check before the disk is erased lets it through, the choice stays with the person
             if [[ "${DESKTOP_TYPE}" == "hyprland" || "${FORCE:-0}" == "1" ]]; then
-                if dialog_yesno "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it. Take ${other}? (No keeps ${choice}, without this package.)"; then choice="${other}"; fi
-                break
+                local keep="without it, to be built from ports" rc=0
+                if [[ "${DESKTOP_TYPE}" != "hyprland" ]]; then keep="and the installation stops at the desktop, if it is not there by then"; fi
+                dialog_yesno "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it. Take ${other}?\n\n(No keeps ${choice}, ${keep}.)" || rc=$?
+                case ${rc} in
+                    0) choice="${other}"; break ;;
+                    1) break ;;
+                    *) current="${other}"; continue ;;      # Esc is no answer
+                esac
             fi
             dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it, take that one." || true
             current="${other}"
