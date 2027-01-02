@@ -135,6 +135,16 @@ detect_gpu() {
         einfo "GPU @pci bus ${bus}: ${name} [${vid}:${did}]"
     done < <(_pci_emit_class '0x03' || true)
 
+    # A card nobody has a driver for (the one of a server board, of a virtual machine) must not
+    # take the place of one that has
+    if [[ " ${vendors[*]} " =~ \ (intel|amd|nvidia)\  ]]; then
+        local n
+        for n in "${!vendors[@]}"; do
+            if [[ "${vendors[$n]}" == "unknown" ]]; then unset "buses[$n]" "vids[$n]" "dids[$n]" "names[$n]" "vendors[$n]"; fi
+        done
+        buses=("${buses[@]}"); vids=("${vids[@]}"); dids=("${dids[@]}"); names=("${names[@]}"); vendors=("${vendors[@]}")
+    fi
+
     if [[ ${#buses[@]} -eq 0 ]]; then
         ewarn "No GPU detected via pciconf"
         GPU_VENDOR="unknown"; GPU_DRIVER="drm-kmod"; DRM_PKG="${DRM_KMOD_PKG}"
@@ -153,8 +163,9 @@ detect_gpu() {
                 *)      if [[ "${buses[$i]}" == "0" ]]; then igpu=${i}; else dgpu=${i}; fi ;;
             esac
         done
-        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 && "${vendors[$dgpu]}" == "unknown" && "${vendors[$igpu]}" != "unknown" ]]; then
-            # No driver for that one, and it would take away the one of the processor
+        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 && "${names[$dgpu]}" == "unnamed device" ]]; then
+            # Too new for FreeBSD to know its name, so maybe for the driver as well. The screen of
+            # a laptop is on the other one. screen_gpu_config can still choose this one.
             GPU_VENDOR="${vendors[$igpu]}"; GPU_DEVICE_ID="${dids[$igpu]}"; GPU_DEVICE_NAME="${names[$igpu]}"
             _gpu_driver_for "${GPU_VENDOR}" "${GPU_DEVICE_ID}"
         elif [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then

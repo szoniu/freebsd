@@ -90,6 +90,22 @@ assert_eq "…and the WiFi" "8086 7e40 Meteor Lake PCH CNVi WiFi|14c3 7925 unnam
 # The other one is nothing the installer has a driver for, and it does not take the place of the Intel one
 detect_gpu >/dev/null 2>&1
 assert_eq "the Intel one gets its driver" "intel i915kms no" "${GPU_VENDOR} ${GPU_KMOD} ${HYBRID_GPU}"
+# <bus vendor device name>...: what detect_gpu makes of these cards
+_cards() {
+    local c; PCI_LIST=""
+    for c in "$@"; do
+        # shellcheck disable=SC2086
+        set -- ${c}
+        PCI_LIST+="vgapci0@pci0:$1:0:0:	class=0x030000 rev=0x02 hdr=0x00 vendor=0x$2 device=0x$3 subvendor=0x1af4 subdevice=0x1100"$'\n'"${4:+    device     = '$4'}"$'\n'
+    done
+    detect_gpu >/dev/null 2>&1; echo "${GPU_VENDOR} ${GPU_KMOD} ${HYBRID_GPU}"
+}
+pciconf() { printf '%s' "${PCI_LIST}"; }
+assert_eq "AMD in the processor, far down the bus, next to a card without a driver" "amd amdgpu no" "$(_cards "1 1234 1111" "5 1002 15bf Phoenix1")"
+assert_eq "…in the other order as well" "amd amdgpu no" "$(_cards "1 1002 15bf Phoenix1" "5 1a03 2000 ASPEED")"
+assert_eq "Intel and NVIDIA stay a pair, whatever comes third" "nvidia nvidia-modeset yes" "$(_cards "0 8086 9a49 TigerLake" "1 10de 1f99 TU117M" "3 1234 1111")"
+assert_eq "an NVIDIA card FreeBSD does not know leaves the screen to the Intel one" "intel i915kms no" "$(_cards "0 8086 9a49 TigerLake" "1 10de 2f99")"
+assert_eq "one alone that nobody has a driver for" "unknown  no" "$(_cards "1 1234 1111")"
 unset -f pciconf
 
 echo ""
