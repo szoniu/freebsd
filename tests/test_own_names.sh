@@ -108,6 +108,7 @@ printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; 
 cat > "${T}/bin/bsdinstall" <<'SH'
 #!/bin/sh
 echo "bsdinstall $1" >> "${CALLS}"
+if [ "$1" = umount ]; then [ -z "${UMOUNT_FAILS:-}" ] && grep -q "[[:space:]]/" "${PATH_FSTAB}"; exit; fi      # umount -a with an empty list ends with 1
 if [ "$1" = scriptedpart ]; then for n in 1 2 3; do echo "da1p$n" > "${OWN_DEV}/da1p$n"; done
     [ -n "${NO_ESP_LINE:-}" ] || printf '/dev/da1p1\t/boot/efi\tmsdosfs\trw\t2\t2\n' >> "${PATH_FSTAB}"
     printf '/dev/da1p2\tnone\tswap\tsw\t0\t0\n/dev/da1p3\t/\tufs\trw\t1\t1\n' >> "${PATH_FSTAB}"; fi
@@ -123,7 +124,7 @@ _run() {
       BSDINSTALL_SCRIPT="${T}/script"; bsdinstall_generate_script >/dev/null 2>&1
       sed '/^#!\/bin\/sh/,$d; s/ OWN_ID=[0-9a-f]* / OWN_ID=ID /' "${T}/script" | sed "s|^OWN_DEV=/dev |OWN_DEV=${T}/dev |" > "${T}/preamble"
       PATH="${T}/bin:${PATH}" PATH_FSTAB="${T}/etc/fstab" BSDINSTALL_TMPBOOT="${T}/boot" \
-        timeout 20 sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
+        timeout 20 sh -c 'set -e; . "$1"; : > "$PATH_FSTAB"; if [ "$ZFSBOOT_DISKS" ]; then bsdinstall zfsboot; else bsdinstall scriptedpart "$PARTITIONS"; fi; bsdinstall mount; if [ "${UMOUNT:-}" ]; then bsdinstall umount; fi; echo done' _ "${T}/preamble" 2>"${T}/err" || echo stopped )
 }
 _fstab() { awk '{ print $1 }' "${T}/etc/fstab" | paste -sd' ' -; }
 # _is <name in the fstab> — the partition behind it
@@ -161,6 +162,10 @@ assert_eq "…it is there already: once, and not formatted again" "done  1" "$(N
 assert_eq "…for BIOS alone there is no need of one" "done  0" "$(NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
 assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^own_part_of/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOT=BIOS OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
 assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
+# ZFS for BIOS alone: no ESP, so nothing in the fstab has a mount point, and the last step of a finished installation failed
+_no_esp() { sed -i.old '/efibootpart/d; /newfs_msdos/d; /^[[:space:]]*"\$efibootpart"$/d' "${ZFSBOOT_PROG}"; "$@"; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}"; }
+assert_eq "nothing to unmount is no failure" "done" "$(export UMOUNT=1; _no_esp _run 'FS_PROFILE=zfs')"
+assert_eq "…something that stays mounted is one" "stopped" "$(export UMOUNT=1 UMOUNT_FAILS=1; _run 'FS_PROFILE=zfs')"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"

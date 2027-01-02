@@ -333,6 +333,8 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **`partedit` goes by what the medium was started with, not by `BOOT_TYPE`** (`ufs_plain_part` puts both right): in UEFI
   mode it writes no boot code for BIOS, in BIOS mode it leaves the ESP out of the fstab, and `bootconfig` then puts no
   loader on it. Neither disk started (tried on 02.01.2027).
+- **ZFS for BIOS alone failed in the last step of `bsdinstall`**: no ESP, no mount point in the fstab, and `umount -a` with
+  an empty list ends with 1. The function `bsdinstall` lets that one pass, and no other failure of it.
 - **`seatd`, not elogind/systemd-logind, for Wayland.** Install `wayland seatd dbus`, `sysrc
   seatd_enable=YES dbus_enable=YES`, and **`sysrc seatd_group=video; pw groupmod video -m USER`** (commonly forgotten →
   the compositor fails silently). `elogind` and `seatd` conflict — pick seatd.
