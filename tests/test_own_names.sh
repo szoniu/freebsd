@@ -159,7 +159,7 @@ assert_eq "UFS for UEFI from a medium in BIOS mode: the ESP is in the fstab, so 
 assert_eq "…behind the root: bsdinstall unmounts from the end" "/boot/efi" "$(awk 'END { print $2 }' "${T}/etc/fstab")"
 assert_eq "…it is there already: once, and not formatted again" "done  1" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
 assert_eq "…for BIOS alone there is no need of one" "done  0" "$(NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
-assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^}/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOT=BIOS OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
+assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^own_part_of/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOT=BIOS OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
 assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
