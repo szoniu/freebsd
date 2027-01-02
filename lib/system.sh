@@ -107,14 +107,7 @@ _system_account_layer() {
     if [[ -n "${USERNAME:-}" && -x "${MOUNTPOINT}/usr/local/bin/bash" ]]; then
         try "Making bash the shell of ${USERNAME}" chroot_exec pw usermod -n "${USERNAME}" -s /usr/local/bin/bash
     fi
-    if [[ "${tool}" == "sudo" ]]; then
-        try "Letting the group wheel use sudo" chroot_sh 'mkdir -p /usr/local/etc/sudoers.d
-printf "%%wheel ALL=(ALL:ALL) ALL\n" > /usr/local/etc/sudoers.d/wheel
-chmod 0440 /usr/local/etc/sudoers.d/wheel'
-    else
-        try "Letting the group wheel use doas" chroot_sh 'mkdir -p /usr/local/etc
-echo "permit persist :wheel" > /usr/local/etc/doas.conf'
-    fi
+    try "Letting the group wheel use ${tool}" chroot_sh "$(_priv_tool_rules)"
     if [[ -n "${ACCOUNT_LAYER_MISSING}" ]]; then
         ewarn "Not installed:${ACCOUNT_LAYER_MISSING}. Log in as root and run: pkg install${ACCOUNT_LAYER_MISSING}"
         _SKIPPED_STEPS+=("Installing${ACCOUNT_LAYER_MISSING} (pkg install${ACCOUNT_LAYER_MISSING}, as root)")

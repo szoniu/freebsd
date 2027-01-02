@@ -102,7 +102,7 @@ Tip: run 'ls /usr/share/zoneinfo/' on the live system to list zones." \
     export KEYMAP
     # The passwords are typed two screens from here, and at the console of the new system
     # afterwards: with the same keys they have to be the same passwords
-    use_keymap "${KEYMAP}"
+    use_keymap "${KEYMAP}" || true      # screen_user_config says so
 
     einfo "Timezone: ${TIMEZONE}, Locale: ${LOCALE} (class ${LOCALE_CLASS}), Keymap: ${KEYMAP}"
     return "${TUI_NEXT}"

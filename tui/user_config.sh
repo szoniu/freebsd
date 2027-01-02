@@ -25,6 +25,10 @@ _valid_username() {
 screen_user_config() {
     # --- Root password (with confirmation loop) ---
     local root_pass1 root_pass2 problem
+    # A preset goes past the screen where it is chosen
+    if ! use_keymap "${KEYMAP:-}"; then
+        dialog_msgbox "Keyboard" "The keyboard could not be switched to ${KEYMAP}, the one of the new system. Take letters and digits for the passwords that are on the same keys on both." || true
+    fi
     while true; do
         root_pass1=$(dialog_passwordbox "Root Password" \
             "Enter root password (console keyboard: ${KEYMAP:-us.kbd}):") || return "${TUI_BACK}"
@@ -115,7 +119,7 @@ screen_user_config() {
     while true; do
         groups=$(dialog_inputbox "User Groups" \
             "Supplementary groups for ${USERNAME} (comma-separated):" \
-            "${USER_GROUPS:-wheel,operator,video}") || return "${TUI_BACK}"
+            "${USER_GROUPS-wheel,operator,video}") || return "${TUI_BACK}"
         groups="${groups// /}"
         problem=$(account_problem USER_GROUPS "${groups}")
         if [[ -z "${problem}" ]]; then break; fi

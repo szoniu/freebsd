@@ -277,11 +277,35 @@ STEP
 
 _GELI_PASSFILE=""      # set by this process only
 
-# use_keymap <name> — On the console of the medium. Over SSH the keys come as characters, and
-# there is nothing to switch.
+# use_keymap <name> — On the console of the medium. 1: could not be switched.
+#
+# Over SSH the keys come as characters, and there is nothing to switch. In tmux the terminal
+# is none that has a keyboard, so the console is asked for by its name. kbdcontrol ends with
+# 0 whatever happens; what went wrong is only in what it says.
 : "${KEYMAP_DIR:=/usr/share/vt/keymaps}"
+KEYBOARDS=(/dev/tty /dev/ttyv0)
 use_keymap() {
-    if [[ -n "$1" && -f "${KEYMAP_DIR}/$1" && "${DRY_RUN:-0}" != "1" ]]; then kbdcontrol -l "${KEYMAP_DIR}/$1" < /dev/tty > /dev/null 2>&1 || true; fi
+    local file="${KEYMAP_DIR}/${1%.kbd}.kbd" keyboard said
+    if [[ -z "$1" || ! -f "${file}" || -n "${SSH_CONNECTION:-}" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    for keyboard in "${KEYBOARDS[@]}"; do
+        if said=$( { kbdcontrol -l "${file}" < "${keyboard}" > /dev/null; } 2>&1 ) && [[ -z "${said}" ]]; then return 0; fi
+    done
+    return 1
+}
+
+# give_keymap_back — After the passphrase, also when nobody typed one. Also from the exit trap
+_LOADER_KEYS=0
+give_keymap_back() {
+    if [[ "${_LOADER_KEYS}" == "1" ]]; then _LOADER_KEYS=0; use_keymap "${KEYMAP:-}" || true; fi
+}
+
+# zfsboot_takes_passphrase — Does own_zfsboot get our passphrase into it?
+zfsboot_takes_passphrase() {
+    local line
+    [[ -r "${ZFSBOOT_PROG}" ]] || return 1
+    for line in '^f_dialog_title "\$msg_zfs_configuration"$' '^[[:space:]]*f_dialog_input_password$'; do
+        if [[ "$(grep -cE "${line}" "${ZFSBOOT_PROG}" || true)" != "1" ]]; then return 1; fi
+    done
 }
 
 # _ask_geli_passphrase — For an encrypted disk, UFS and ZFS. Asked before
@@ -289,10 +313,17 @@ use_keymap() {
 _ask_geli_passphrase() {
     if [[ "${GELI_ROOT:-0}" != "1" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     _has_terminal || die "An encrypted disk needs somebody to type the passphrase, and there is no terminal. Nothing was changed."
+    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]] && ! zfsboot_takes_passphrase; then
+        dialog_msgbox "Disk Encryption" "The installer of this FreeBSD asks for the passphrase by itself, in a moment.\n\nThe loader has an American keyboard. Take letters without accents, digits and signs only, and no space at the beginning or the end: it says nothing about them, and the disk could not be opened." || true
+        return 0
+    fi
     local first second tries=0
     # The loader knows no other: typed with the keyboard of the new system, the keys would
     # give other characters at the next start
-    use_keymap us.kbd
+    _LOADER_KEYS=1
+    if ! use_keymap us.kbd; then
+        dialog_msgbox "Disk Encryption" "The keyboard could not be switched to the American one, and the loader has no other. Take letters and digits that are on the same keys on both." || true
+    fi
     while true; do
         tries=$(( tries + 1 ))
         if [[ ${tries} -gt 5 ]]; then die "No passphrase after five times, no encrypted disk. Nothing was changed."; fi
@@ -301,15 +332,15 @@ _ask_geli_passphrase() {
             || die "No passphrase, no encrypted disk. Nothing was changed."
         if [[ -z "${first}" ]]; then dialog_msgbox "Error" "The passphrase cannot be empty." || true; continue; fi
         if [[ "${first}" == *[![:ascii:]]* || "${first}" == *[[:cntrl:]]* ]]; then dialog_msgbox "Error" "Only letters without accents, digits and signs: the loader has no keys for the others." || true; continue; fi
-        # geli and the loader stop reading somewhere behind that
-        if [[ ${#first} -gt 128 ]]; then dialog_msgbox "Error" "Not more than 128 characters." || true; continue; fi
+        # The loader has room for 128, with the end of the line
+        if [[ ${#first} -gt 100 ]]; then dialog_msgbox "Error" "Not more than 100 characters." || true; continue; fi
         # zfsboot hands it on with echo
         if [[ "${first}" =~ ^-[neE]+$ ]]; then dialog_msgbox "Error" "Not that one: it would be taken for an option." || true; continue; fi
         second=$(dialog_passwordbox "Disk Encryption" "The same passphrase again:") || die "No passphrase, no encrypted disk. Nothing was changed."
         if [[ "${first}" == "${second}" ]]; then break; fi
         dialog_msgbox "Error" "The two do not match. Try again." || true
     done
-    use_keymap "${KEYMAP:-}"
+    give_keymap_back
     remove_geli_passfile
     _GELI_PASSFILE=$(mktemp "${TMPDIR:-/tmp}/freebsd-installer-geli.XXXXXX") || die "Cannot keep the passphrase for bsdinstall"
     printf '%s' "${first}" > "${_GELI_PASSFILE}"      # mktemp has made it 0600
@@ -371,8 +402,28 @@ PKGREPO_OUTER
 
 # _emit_setup_script — minimal chrooted post-install. Heredoc body is expanded
 # HERE (host) so CONFIG_VARS interpolate into the generated file.
+# _priv_tool_rules — Who may become root: the group wheel. For a shell in the new system. Here,
+# or nobody could when the installation stops before its last phase, and there once more.
+# The package sudo comes with that line commented out.
+_priv_tool_rules() {
+    if [[ "${PRIV_TOOL:-doas}" == "sudo" ]]; then
+        cat <<'RULES'
+mkdir -p /usr/local/etc/sudoers.d
+printf '%%wheel ALL=(ALL:ALL) ALL\n' > /usr/local/etc/sudoers.d/wheel
+chmod 0440 /usr/local/etc/sudoers.d/wheel
+RULES
+    else
+        cat <<'RULES'
+mkdir -p /usr/local/etc
+echo 'permit persist :wheel' > /usr/local/etc/doas.conf
+chmod 0644 /usr/local/etc/doas.conf
+RULES
+    fi
+}
+
 _emit_setup_script() {
-    local groups="${USER_GROUPS:-wheel,operator,video}"
+    # Empty is an answer: none. pw takes a space for a part of the name
+    local groups="${USER_GROUPS-wheel,operator,video}"; groups="${groups// /}"
     # %q-quote every user-controlled value that becomes a /bin/sh TOKEN in the
     # generated setup script, so a FULLNAME / TIMEZONE / KEYMAP / group list
     # containing a space, quote, $, backtick or $(...) cannot break or inject into
@@ -387,6 +438,7 @@ _emit_setup_script() {
     printf -v q_full   '%q' "${FULLNAME:-${USERNAME:-}}"
     printf -v q_tz     '%q' "${TIMEZONE:-}"
     printf -v q_groups '%q' "${groups}"
+    if [[ -n "${groups}" ]]; then q_groups="-G ${q_groups}"; else q_groups=""; fi
     local keymap_line=""
     if [[ -n "${KEYMAP:-}" ]]; then
         local q_keymap; printf -v q_keymap '%q' "${KEYMAP}"
@@ -445,7 +497,7 @@ $( [[ -n "${ROOT_PASSWORD_HASH:-}" ]] && printf 'printf %%s %q | pw usermod -n r
 # user account (hash via stdin, never argv). With the shell that is there: bash comes with pkg,
 # and without it nobody gets in
 if [ -n ${q_user} ] && ! pw usershow ${q_user} >/dev/null 2>&1; then
-    pw useradd -n ${q_user} -c ${q_full} -d /home/${q_user} -m -s /bin/sh -G ${q_groups} -L "${LOCALE_CLASS:-english}"
+    pw useradd -n ${q_user} -c ${q_full} -d /home/${q_user} -m -s /bin/sh ${q_groups} -L "${LOCALE_CLASS:-english}"
 fi
 $( [[ -n "${USER_PASSWORD_HASH:-}" ]] && printf 'printf %%s %q | pw usermod -n %q -H 0\n' "${USER_PASSWORD_HASH}" "${USERNAME}" )
 
@@ -458,6 +510,8 @@ pkg update -f || true
 # One by one: one that is missing keeps the others away. What is not there by now is tried
 # again at the end (_system_account_layer)
 for p in bash git ${PRIV_TOOL:-doas}; do pkg install -y \$p || true; done
+if [ -n ${q_user} ] && [ -x /usr/local/bin/bash ]; then pw usermod -n ${q_user} -s /usr/local/bin/bash; fi
+$( _priv_tool_rules )
 
 # loader.conf (boot-critical only)
 # _loader_set: sysrc(8) validates the variable name as a shell identifier and
@@ -674,6 +728,7 @@ remove_bsdinstall_script() {
 # _bsdinstall_on_a_free_disk — One try. When bsdinstall fails it leaves the new system mounted
 # and the encrypted partition open, and "Retry" would find the disk busy, every time.
 _bsdinstall_on_a_free_disk() {
+    local rc=0
     bsdinstall_wipe_target
     # It keeps two copies of the script in its TMPDIR, readable for all and for good, with the
     # password hashes in them. And who has looked into "Install" before taking "Shell" has
@@ -683,8 +738,17 @@ _bsdinstall_on_a_free_disk() {
         unset BSDINSTALL_CONFIGCURRENT BSDINSTALL_TMPETC BSDINSTALL_TMPBOOT BSDINSTALL_LOG PATH_FSTAB debugFile
         export TMPDIR="${_BSDINSTALL_TMP}" BSDINSTALL_CHROOT="${MOUNTPOINT}"
         bsdinstall script "${BSDINSTALL_SCRIPT}"
-    )
+    ) || rc=$?
+    # What the partition step says about a failure is only there, and it goes with the directory
+    if [[ ${rc} -ne 0 && -f "${_BSDINSTALL_TMP}/bsdinstall_log" ]]; then
+        { echo "--- bsdinstall_log"; _without_hashes < "${_BSDINSTALL_TMP}/bsdinstall_log"; echo "--- end of bsdinstall_log"; } >> "${LOG_FILE}" || true
+    fi
+    return "${rc}"
 }
+
+# _without_hashes — A script or a log that somebody is going to show to others. $6$..., $2b$...,
+# as it is or with the signs quoted for a shell
+_without_hashes() { sed -E 's/\\?[$][0-9][0-9a-z]*\\?[$][^[:space:]]*/<hash>/g'; }
 
 _BSDINSTALL_TMP=""      # set by this process only
 # remove_bsdinstall_tmp — Also from the exit trap
@@ -704,7 +768,7 @@ bsdinstall_run() {
         einfo "[DRY-RUN] would run: bsdinstall script ${BSDINSTALL_SCRIPT}"
         einfo "[DRY-RUN] generated script:"
         # It ends up in reports
-        sed 's/\\[$]6\\[$][^[:space:]]*/<hash>/g' "${BSDINSTALL_SCRIPT}" >&2 || true
+        _without_hashes < "${BSDINSTALL_SCRIPT}" >&2 || true
         return 0
     fi
     _BSDINSTALL_TMP=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-bsdinstall.XXXXXX") || die "Cannot make a directory for bsdinstall"

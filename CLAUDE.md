@@ -313,17 +313,21 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
   written via `chroot_devfs_rule_add`. Applies to Plasma-Wayland too, not just the tiling
   compositors. `kern.evdev.rcpt_mask` already defaults to 12 on 15.1 — permissions are the
   whole problem. Regression guard: `tests/test_devfs_rules.sh`.
-- **The hashes are in no file that stays.** `bsdinstall` keeps two copies of its script in `TMPDIR`, 0644 and for good: it
-  gets a directory of its own (`_BSDINSTALL_TMP`), deleted afterwards, and the copy in the new system makes itself 0700.
-  `ROOTPASS_ENC` is not used: a script is never asked for it. A preset has the hashes only when somebody says so.
+- **What we hand to `bsdinstall` leaves no hashes behind.** It keeps two copies of its script in `TMPDIR`, 0644 and for
+  good: it gets a directory of its own (`_BSDINSTALL_TMP`), deleted afterwards, and the copy in the new system makes itself
+  0700. Its log is in that directory too, so after a failure it is added to ours, through `_without_hashes`. The config
+  file keeps them (0600), a preset only when somebody says so. `ROOTPASS_ENC` is not used: a script is never asked for it.
 - **The passphrase of the disk is asked for by us, with ZFS as well,** and `own_zfsboot` hands it over. The window of
-  `zfsboot` took letters the loader has no keys for and cut off spaces at the ends, without a word. Typed with `us.kbd`
-  (`use_keymap`), the only one the loader has; the passwords of the accounts with the keymap of the new system.
+  `zfsboot` took letters the loader has no keys for and cut off spaces at the ends, without a word. New FreeBSD: when
+  `zfsboot_takes_passphrase` says no, `zfsboot` asks by itself, and the installer says what it takes.
+- **Passwords are typed with the keyboard they will be typed with later** (`use_keymap`): that of the disk with `us.kbd`,
+  the only one the loader has, those of the accounts with the keymap of the new system. `kbdcontrol` ends with 0 whatever
+  happens, and in tmux `/dev/tty` has no keyboard: `/dev/ttyv0` has.
 - **The account starts with `/bin/sh`.** bash, git and doas/sudo come over the network, and the script in the chroot goes on
-  without: `_system_account_layer` tries again at the end and only then changes the shell. The package `sudo` has the
-  line for `wheel` commented out, so it gets `sudoers.d/wheel`.
-- **What `pw` would refuse is known before the disk is erased** (`account_problem`): unknown groups, a colon in the full
-  name, names of accounts that are there. The medium is the same base system, so its `/etc` is what it is compared with.
+  without: `_system_account_layer` tries again at the end, and the shell changes only when bash is there. The package `sudo`
+  has the line for `wheel` commented out, so `_priv_tool_rules` writes `sudoers.d/wheel`.
+- **What `pw` would refuse is known before the disk is erased** (`account_problem`). The `/etc` of the medium is compared
+  with, and groups with `BASE_GROUPS` as well: run from an installed FreeBSD, `/etc/group` has those of its packages.
 - **`seatd`, not elogind/systemd-logind, for Wayland.** Install `wayland seatd dbus`, `sysrc
   seatd_enable=YES dbus_enable=YES`, and **`sysrc seatd_group=video; pw groupmod video -m USER`** (commonly forgotten →
   the compositor fails silently). `elogind` and `seatd` conflict — pick seatd.

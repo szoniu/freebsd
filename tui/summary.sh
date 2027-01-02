@@ -123,7 +123,8 @@ screen_summary() {
     summary+="Username:     ${USERNAME:-user}"
     [[ -n "${FULLNAME:-}" ]] && summary+=" (${FULLNAME})"
     summary+="\n"
-    summary+="Groups:       ${USER_GROUPS:-wheel,operator,video}\n"
+    local groups="${USER_GROUPS-wheel,operator,video}"
+    summary+="Groups:       ${groups:-none}\n"
     summary+="Priv tool:    ${PRIV_TOOL:-doas}\n"
 
     # Device profile + opt-in peripheral tools (only show what is relevant).

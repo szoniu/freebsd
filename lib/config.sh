@@ -248,26 +248,33 @@ config_diff() {
 # The medium is the same base system: the accounts and groups that are there already. pw
 # refused an unknown group after the disk had been erased, and again at every "retry". The
 # name of an account that is there was taken, and its password replaced: that of root, too.
+# Run from an installed FreeBSD there are more: its own users, which are no reason to refuse
+# a name, and groups of its packages, which the new system does not have.
 : "${BASE_ETC:=/etc}"
+BASE_GROUPS=" wheel daemon kmem sys tty operator mail bin news man games ftp staff sshd smmsp mailnull guest video realtime idletime bind unbound proxy authpf _pflogd _dhcp uucp dialer network audit www u2f ntpd _ypldap hast tests nogroup nobody "
 account_problem() {
-    local group
+    local group; local -a groups
     case "$1" in
         USERNAME)
-            if [[ -e "${BASE_ETC}/master.passwd" ]] && cut -d: -f1 "${BASE_ETC}/passwd" | grep -qxF -- "$2"; then
+            if [[ ${#2} -gt 32 || "$2" == -* ]]; then
+                echo "A user name has 32 characters at most, and no '-' at the beginning."
+            elif [[ -e "${BASE_ETC}/master.passwd" ]] && awk -F: '$3 < 1000 || $3 == 65534 { print $1 }' "${BASE_ETC}/passwd" | grep -qxF -- "$2"; then
                 echo "'$2' is an account of the system itself. Choose another name."
             fi ;;
         FULLNAME)
             if [[ "$2" == *:* ]]; then echo "The full name cannot have a colon in it."; fi ;;
         USER_GROUPS)
             if [[ ! -e "${BASE_ETC}/master.passwd" ]]; then return 0; fi
-            for group in ${2//,/ }; do
-                if ! cut -d: -f1 "${BASE_ETC}/group" | grep -qxF -- "${group}"; then
+            IFS=',' read -r -a groups <<< "${2// /}"
+            for group in "${groups[@]}"; do
+                if [[ -z "${group}" ]]; then continue; fi
+                if [[ "${BASE_GROUPS}" != *" ${group} "* ]] || ! cut -d: -f1 "${BASE_ETC}/group" | grep -qxF -- "${group}"; then
                     echo "There is no group '${group}' on FreeBSD. Usual ones: wheel, operator, video."
                     return 0
                 fi
             done ;;
         KEYMAP)
-            if [[ -n "$2" && -d "${KEYMAP_DIR:-/usr/share/vt/keymaps}" && ! -f "${KEYMAP_DIR:-/usr/share/vt/keymaps}/$2" ]]; then
+            if [[ -n "$2" && -d "${KEYMAP_DIR:-/usr/share/vt/keymaps}" && ! -f "${KEYMAP_DIR:-/usr/share/vt/keymaps}/${2%.kbd}.kbd" ]]; then
                 echo "There is no keymap '$2' in ${KEYMAP_DIR:-/usr/share/vt/keymaps}."
             fi ;;
     esac
