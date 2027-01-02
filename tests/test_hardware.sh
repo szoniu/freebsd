@@ -57,6 +57,60 @@ assert_eq "Intel 8086 -> intel"    "intel"   "$(_classify_gpu_vendor "8086")"
 assert_eq "Unknown vendor -> unknown" "unknown" "$(_classify_gpu_vendor "1af4")"
 
 echo ""
+echo "=== Test: a card whose name FreeBSD does not know (_pci_emit_class, live-hw-check.sh) ==="
+# As pciconf of 15.2 prints it (02.01.2027, in a virtual machine): no line "device = ..." for
+# what is not in its list, and no "vendor = ..." either when that is missing as well. New
+# laptops have such cards, and the installer said "No GPU detected".
+pciconf() {
+    cat <<'PCI'
+hostb0@pci0:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x8086 device=0x29c0 subvendor=0x1af4 subdevice=0x1100
+    vendor     = 'Intel Corporation'
+    device     = '82G33/G31/P35/P31 Express DRAM Controller'
+    class      = bridge
+vgapci0@pci0:0:2:0:	class=0x030000 rev=0x02 hdr=0x00 vendor=0x8086 device=0xfd80 subvendor=0x1af4 subdevice=0x1100
+    vendor     = 'Intel Corporation'
+    class      = display
+    subclass   = VGA
+iwlwifi0@pci0:0:20:3:	class=0x028000 rev=0x00 hdr=0x00 vendor=0x8086 device=0x7e40 subvendor=0x8086 subdevice=0x0094
+    vendor     = 'Intel Corporation'
+    device     = 'Meteor Lake PCH CNVi WiFi'
+    class      = network
+vgapci1@pci0:1:0:0:	class=0x030000 rev=0x02 hdr=0x00 vendor=0x1234 device=0x1111 subvendor=0x1af4 subdevice=0x1100
+    class      = display
+none0@pci0:2:0:0:	class=0x028000 rev=0x00 hdr=0x00 vendor=0x14c3 device=0x7925 subvendor=0x1a3b subdevice=0x0000
+    vendor     = 'MEDIATEK Corp.'
+    class      = network
+PCI
+}
+eval "$(sed -n '/^_pci_class_devices() {/,/^}/p' "${SCRIPT_DIR}/tests/live-hw-check.sh")"
+assert_eq "both cards are found" "0 8086 fd80 unnamed device|1 1234 1111 unnamed device" "$(_pci_emit_class 0x03 | paste -sd'|' -)"
+assert_eq "WiFi: one with a name, and the last one on the list without" "0 8086 7e40 Meteor Lake PCH CNVi WiFi|2 14c3 7925 unnamed device" "$(_pci_emit_class 0x0280 | paste -sd'|' -)"
+assert_eq "the check on the medium finds the cards as well" "8086 fd80 unnamed device|1234 1111 unnamed device" "$(_pci_class_devices 0x03 | paste -sd'|' -)"
+assert_eq "…and the WiFi" "8086 7e40 Meteor Lake PCH CNVi WiFi|14c3 7925 unnamed device" "$(_pci_class_devices 0x0280 | paste -sd'|' -)"
+# The other one is nothing the installer has a driver for, and it does not take the place of the Intel one
+detect_gpu >/dev/null 2>&1
+assert_eq "the Intel one gets its driver" "intel i915kms no" "${GPU_VENDOR} ${GPU_KMOD} ${HYBRID_GPU}"
+# <bus vendor device name>...: what detect_gpu makes of these cards
+_cards() {
+    local c; PCI_LIST=""
+    for c in "$@"; do
+        # shellcheck disable=SC2086
+        set -- ${c}
+        PCI_LIST+="vgapci0@pci0:$1:0:0:	class=0x030000 rev=0x02 hdr=0x00 vendor=0x$2 device=0x$3 subvendor=0x1af4 subdevice=0x1100"$'\n'"${4:+    device     = '$4'}"$'\n'
+    done
+    detect_gpu >/dev/null 2>&1; echo "${GPU_VENDOR} ${GPU_KMOD} ${HYBRID_GPU}"
+}
+pciconf() { printf '%s' "${PCI_LIST}"; }
+assert_eq "AMD in the processor, far down the bus, next to a card without a driver" "amd amdgpu no" "$(_cards "1 1234 1111" "5 1002 15bf Phoenix1")"
+assert_eq "…in the other order as well" "amd amdgpu no" "$(_cards "1 1002 15bf Phoenix1" "5 1a03 2000 ASPEED")"
+assert_eq "Intel and NVIDIA stay a pair, whatever comes third" "nvidia nvidia-modeset yes" "$(_cards "0 8086 9a49 TigerLake" "1 10de 1f99 TU117M" "3 1234 1111")"
+assert_eq "an NVIDIA card FreeBSD does not know leaves the screen to the Intel one" "intel i915kms no" "$(_cards "0 8086 9a49 TigerLake" "1 10de 2f99")"
+assert_eq "…and to the AMD one, which is not at the front of the bus" "amd amdgpu no" "$(_cards "1 10de 2f99" "5 1002 15bf Phoenix1")"
+assert_eq "both new: the Intel one" "intel i915kms no" "$(_cards "0 8086 fd80" "1 10de 2f99")"
+assert_eq "one alone that nobody has a driver for" "unknown  no" "$(_cards "1 1234 1111")"
+unset -f pciconf
+
+echo ""
 echo "=== Test: GPU driver selection (_gpu_driver_for) ==="
 
 # AMD Phoenix (Radeon 780M, device 0x15bf): amdgpu kmod + the six explicit firmware

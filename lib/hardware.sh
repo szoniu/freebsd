@@ -25,8 +25,11 @@ _pci_emit_class() {
     local class_pat="$1"
     pciconf -lv 2>/dev/null | awk -v cpat="${class_pat}" '
         # selector line, e.g.  vgapci0@pci0:0:2:0:  class=0x030000 ...
+        # One that is not in the list of FreeBSD has no line with its name
+        function unnamed() { if (cur==1) printf "%s %s %s unnamed device\n", cbus, cvid, cdid; cur=0 }
+        END { unnamed() }
         /^[a-zA-Z].*@pci[0-9]+:/ {
-            # flush previous device if it matched and had no name line
+            unnamed()
             sel=$1; line=$0; want=(line ~ "class="cpat)
             vid=""; did=""
             if (match(line, /vendor=0x[0-9a-fA-F]+/))  vid=substr(line, RSTART+9, 4)
@@ -132,6 +135,22 @@ detect_gpu() {
         einfo "GPU @pci bus ${bus}: ${name} [${vid}:${did}]"
     done < <(_pci_emit_class '0x03' || true)
 
+    # A card nobody has a driver for (the one of a server board, of a virtual machine) must not
+    # take the place of one that has. Nor one too new for FreeBSD to know its name, and maybe
+    # for the driver as well, when there is another: screen_gpu_config can still choose it.
+    local n with_driver=0 with_name=0
+    for n in "${!vendors[@]}"; do
+        if [[ "${vendors[$n]}" == "unknown" ]]; then continue; fi
+        with_driver=1
+        if [[ "${names[$n]}" != "unnamed device" ]]; then with_name=1; fi
+    done
+    if [[ ${with_driver} -eq 1 ]]; then
+        for n in "${!vendors[@]}"; do
+            if [[ "${vendors[$n]}" == "unknown" || ( ${with_name} -eq 1 && "${names[$n]}" == "unnamed device" ) ]]; then unset "buses[$n]" "vids[$n]" "dids[$n]" "names[$n]" "vendors[$n]"; fi
+        done
+        buses=("${buses[@]}"); vids=("${vids[@]}"); dids=("${dids[@]}"); names=("${names[@]}"); vendors=("${vendors[@]}")
+    fi
+
     if [[ ${#buses[@]} -eq 0 ]]; then
         ewarn "No GPU detected via pciconf"
         GPU_VENDOR="unknown"; GPU_DRIVER="drm-kmod"; DRM_PKG="${DRM_KMOD_PKG}"
@@ -150,7 +169,11 @@ detect_gpu() {
                 *)      if [[ "${buses[$i]}" == "0" ]]; then igpu=${i}; else dgpu=${i}; fi ;;
             esac
         done
-        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then
+        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 && "${names[$dgpu]}" == "unnamed device" ]]; then
+            # Both are new: the screen of a laptop is on the one of the processor
+            GPU_VENDOR="${vendors[$igpu]}"; GPU_DEVICE_ID="${dids[$igpu]}"; GPU_DEVICE_NAME="${names[$igpu]}"
+            _gpu_driver_for "${GPU_VENDOR}" "${GPU_DEVICE_ID}"
+        elif [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then
             HYBRID_GPU="yes"
             IGPU_VENDOR="${vendors[$igpu]}"; IGPU_DEVICE_NAME="${names[$igpu]}"
             DGPU_VENDOR="${vendors[$dgpu]}"; DGPU_DEVICE_NAME="${names[$dgpu]}"
