@@ -87,6 +87,7 @@ assert_eq "stopped after this: root is within reach all the same" "permit persis
 assert_eq "…with sudo as well" "%wheel ALL=(ALL:ALL) ALL -r--r-----" "$(_setup PRIV_TOOL=sudo >/dev/null; cat "${R}/usr/local/etc/sudoers.d/wheel") $(command ls -l "${R}/usr/local/etc/sudoers.d/wheel" | cut -c1-10)"
 _groups() { _setup "$1" >/dev/null; grep -oE 'useradd .*' "${CALLS}" | grep -oE -- '-G [^-]+' || echo none; }
 assert_eq "groups: with a space behind the comma; not said; none wanted" "-G wheel,video |-G wheel,operator,video |none" "$(_groups "USER_GROUPS='wheel, video'")|$(_groups 'unset USER_GROUPS')|$(_groups "USER_GROUPS=''")"
+assert_eq "…nothing between two commas; commas only" "-G wheel,video |none" "$(_groups "USER_GROUPS=',wheel, ,,video,'")|$(_groups "USER_GROUPS=' , '")"
 assert_eq "one package that is missing does not keep the others away" "bash git" "$(MISSING=doas _setup : >/dev/null; command ls "${R}/usr/local/bin" | paste -sd' ' -)"
 assert_eq "the script is for root only, also when it fails half way" "-rwx------" "$(command ls -l "${R}/tmp/installscript" | cut -c1-10)"
 
@@ -137,6 +138,7 @@ assert_eq "…back as well when somebody gives up" "stops us.kbd de.kbd" "$(eval
 assert_eq "…and the exit trap does that" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c give_keymap_back)"
 assert_eq "the keyboard could not be switched: says so first" "[good1] 1" "$(NO_KEYS=1 _phrase zfs good1 good1) $(grep -c 'could not be switched' "${T}/said")"
 assert_eq "a zfsboot that asks in another way: it asks, and somebody has to know what it takes" "not asked 1" "$(OTHER_ZFSBOOT=1 _phrase zfs a a) $(grep -c 'asks for the passphrase by itself' "${T}/said")"
+assert_eq "…with the keyboard of the loader as well, and back after it" "us.kbd typed de.kbd 1" "$(OTHER_ZFSBOOT=1 _phrase zfs a a >/dev/null; paste -sd' ' "${T}/maps") $(sed -n '/^bsdinstall_run()/,/^}/p' "${LIB_DIR}/bsdinstall.sh" | grep -c give_keymap_back)"
 assert_eq "…UFS has nothing to do with it" "[good1]" "$(OTHER_ZFSBOOT=1 _phrase ufs good1 good1)"
 assert_eq "letters the loader has no keys for: asked again" "[good1]" "$(_phrase zfs zażółć good1 good1)"
 assert_eq "longer than the loader reads" "[good1]" "$(_phrase zfs "$(printf 'x%.0s' {1..101})" good1 good1)"

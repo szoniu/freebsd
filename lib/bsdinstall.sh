@@ -313,17 +313,17 @@ zfsboot_takes_passphrase() {
 _ask_geli_passphrase() {
     if [[ "${GELI_ROOT:-0}" != "1" || "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     _has_terminal || die "An encrypted disk needs somebody to type the passphrase, and there is no terminal. Nothing was changed."
-    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]] && ! zfsboot_takes_passphrase; then
-        dialog_msgbox "Disk Encryption" "The installer of this FreeBSD asks for the passphrase by itself, in a moment.\n\nThe loader has an American keyboard. Take letters without accents, digits and signs only, and no space at the beginning or the end: it says nothing about them, and the disk could not be opened." || true
-        return 0
-    fi
-    local first second tries=0
     # The loader knows no other: typed with the keyboard of the new system, the keys would
     # give other characters at the next start
     _LOADER_KEYS=1
     if ! use_keymap us.kbd; then
         dialog_msgbox "Disk Encryption" "The keyboard could not be switched to the American one, and the loader has no other. Take letters and digits that are on the same keys on both." || true
     fi
+    if [[ "${FS_PROFILE:-zfs}" == "zfs" ]] && ! zfsboot_takes_passphrase; then
+        dialog_msgbox "Disk Encryption" "The installer of this FreeBSD asks for the passphrase by itself, in a moment.\n\nThe loader has an American keyboard. Take letters without accents, digits and signs only, and no space at the beginning or the end: it says nothing about them, and the disk could not be opened." || true
+        return 0      # bsdinstall_run gives the keyboard back
+    fi
+    local first second tries=0
     while true; do
         tries=$(( tries + 1 ))
         if [[ ${tries} -gt 5 ]]; then die "No passphrase after five times, no encrypted disk. Nothing was changed."; fi
@@ -424,6 +424,8 @@ RULES
 _emit_setup_script() {
     # Empty is an answer: none
     local groups="${USER_GROUPS-wheel,operator,video}"; groups="${groups// /}"
+    while [[ "${groups}" == *,,* ]]; do groups="${groups//,,/,}"; done
+    groups="${groups#,}"; groups="${groups%,}"
     # %q-quote every user-controlled value that becomes a /bin/sh TOKEN in the
     # generated setup script, so a FULLNAME / TIMEZONE / KEYMAP / group list
     # containing a space, quote, $, backtick or $(...) cannot break or inject into
@@ -778,6 +780,7 @@ bsdinstall_run() {
     remove_bsdinstall_script
     remove_bsdinstall_tmp
     remove_geli_passfile
+    give_keymap_back
     _note_base_system
 }
 
