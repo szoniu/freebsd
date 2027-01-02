@@ -51,14 +51,17 @@ screen_pkg_branch_config() {
         missing=$(desktop_missing_in "${choice}") || missing=""
         if [[ -z "${missing}" ]]; then break; fi
         other=$(_other_branch "${choice}")
-        if there=$(desktop_missing_in "${other}") && [[ -z "${there}" ]]; then
+        local about_other="does not have all of it either"
+        if ! there=$(desktop_missing_in "${other}"); then
+            about_other="could not be asked"
+        elif [[ -z "${there}" ]]; then
             dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} has it, take that one." || true
             current="${other}"
             continue
         fi
         local then_what="Go back and choose another desktop, or the installation will stop before it changes anything."
         if [[ "${DESKTOP_TYPE}" == "hyprland" ]]; then then_what="Everything else is installed, and it can be built from ports later."; fi
-        dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} does not have all of it either. ${then_what}" || true
+        dialog_msgbox "Package Branch" "Not in the branch ${choice} at the moment: ${missing}.\n\nThe branch ${other} ${about_other}. ${then_what}" || true
         break
     done
 

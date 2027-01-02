@@ -30,8 +30,10 @@ _line() { printf '{"name":"%s","origin":"%s","version":"1","deps":{"kde":{"origi
 
 uname() { case "$1" in -r) echo 15.2-RELEASE ;; -m) echo amd64 ;; esac; }
 # fetch answers with the file of the branch, tar passes it on; both write down what they were asked
-fetch() { local url="${*: -1}" b; echo "${url}" >> "${T}/asked"; b=$(basename "$(dirname "${url}")"); [[ ! -e "${T}/offline" ]] || return 1; cat "${T}/${b}"; }
+fetch() { local url="${*: -1}" b; echo "${url}" >> "${T}/asked"; b=$(basename "$(dirname "${url}")"); [[ ! -e "${T}/offline" && ! -e "${T}/offline-${b}" ]] || return 1; cat "${T}/${b}"; }
 tar() { cat; [[ ! -e "${T}/cut" ]]; }
+
+is_efi() { return 1; }; _quirk_note_init() { :; }; _quirk_note_append() { cat >/dev/null; }
 
 echo "=== what a branch has ==="
 _missing() { ( DESKTOP_TYPE="$1"; DISPLAY_MANAGER="$2"; desktop_missing_in "$3" ) 2>/dev/null && return 0; echo "cannot tell"; }
@@ -59,6 +61,8 @@ touch "${T}/offline"; assert_eq "nobody can tell: goes on, as before" "goes on w
 assert_eq "in neither branch: stops, and does not send anybody to the other one" "no" "$(out=$(_check mate lightdm latest); [[ "${out}" == DIED* && "${out}" != *PKG_BRANCH=* ]] && echo no || echo "${out}")"
 assert_eq "hyprland in neither branch: goes on, its phase says how to build it" "goes on with latest" "$(_check hyprland none latest)"
 assert_eq "--force goes past this check as well" "goes on with latest" "$(FORCE=1 _check kde ly latest)"
+touch "${T}/offline-quarterly"; out=$(_check kde ly latest); rm "${T}/offline-quarterly"
+assert_eq "the other branch does not answer: that is what it says" "yes" "$([[ "${out}" == DIED*"could not be asked"* && "${out}" != *"does not have"* ]] && echo yes || echo "${out}")"
 NON_INTERACTIVE=0
 dialog_yesno() { echo "$2" > "${T}/question"; return "${ANSWER}"; }
 ANSWER=0; assert_eq "somebody is there and says yes: the other branch" "goes on with quarterly" "$(_check kde ly latest)"
@@ -77,6 +81,8 @@ assert_eq "…after a window that says why" "yes" "$(grep -q 'x11/kde' "${T}/win
 assert_eq "niri: latest, as before" "latest" "$(_wizard niri none)"
 assert_eq "…without a window" "no" "$([[ -e "${T}/window" ]] && echo yes || echo no)"
 assert_eq "in neither branch: the choice stays with the person, the window says so once" "latest" "$(_wizard mate lightdm)"
+touch "${T}/offline-quarterly"; w=$(_wizard kde ly); rm "${T}/offline-quarterly"
+assert_eq "the other branch does not answer: said in the window, and the choice stays" "latest yes" "${w} $(grep -q 'could not be asked' "${T}/window" && echo yes || echo no)"
 assert_eq "server: quarterly, and nobody is asked" "quarterly 0" "$(: > "${T}/asked"; echo "$(_wizard none none) $(wc -l < "${T}/asked" | tr -d ' ')")"
 
 echo "=== an installation that goes on: the base system is there, with a branch of its own ==="
@@ -95,13 +101,17 @@ _phase() {
     rm -rf "${MOUNTPOINT}" "${T}/question" "${T}/order"; mkdir -p "${MOUNTPOINT}$(dirname "${PKG_REPO_CONF}")"
     _emit_pkg_repo_conf "$1" | sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" | sh
     chroot_pkg() { echo "install $* from $(sed -n 's/.*(PKG_BRANCH=\([a-z]*\)).*/\1/p' "${MOUNTPOINT}${PKG_REPO_CONF}")" >> "${T}/order"; }
-    chroot_sh() { case "$1" in *PKGREPO*) sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" <<< "$1" | sh ;; *"pkg upgrade"*) echo upgrade >> "${T}/order" ;; esac; }
+    # Run as it is, with a pkg that writes down which branch it was asked to use
+    chroot_sh() { case "$1" in *PKGREPO*|*"pkg upgrade"*) { echo "pkg() { echo \"pkg \$1 from \$(sed -n 's/.*(PKG_BRANCH=\([a-z]*\)).*/\1/p' ${MOUNTPOINT}${PKG_REPO_CONF})\" >> ${T}/order; [ ! -e ${T}/no-network ]; }"; sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" <<< "$1"; } | sh ;; esac; }
     chroot_devfs_rule_add() { :; }; try() { shift; "$@"; }
     ( export DESKTOP_TYPE="$2" DISPLAY_MANAGER="" PKG_BRANCH=latest USERNAME=""; desktop_install ) >/dev/null 2>&1 || echo "stopped"
 }
 NON_INTERACTIVE=0 ANSWER=0; _phase latest kde
 assert_eq "yes: pkg of the new system asks the other branch" "install x11/kde from quarterly" "$(grep -E '^install x11/kde' "${T}/order")"
-assert_eq "…before the first package, and those of the old one are replaced" "upgrade" "$(head -1 "${T}/order")"
+assert_eq "…before the first package, and those of the old one are replaced" "pkg update from quarterly|pkg upgrade from quarterly" "$(head -2 "${T}/order" | paste -sd'|' -)"
+touch "${T}/no-network"; _phase latest kde; rm "${T}/no-network"
+assert_eq "the packages could not be replaced: the old branch is back, so that --resume asks again" "latest" "$(sed -n 's/.*(PKG_BRANCH=\([a-z]*\)).*/\1/p' "${MOUNTPOINT}${PKG_REPO_CONF}")"
+assert_eq "…and nothing is left next to it" "FreeBSD.conf" "$(ls "${MOUNTPOINT}$(dirname "${PKG_REPO_CONF}")" | paste -sd' ' -)"
 ANSWER=1; _phase latest kde
 assert_eq "no: as it was, the phase says what is missing" "install x11/kde from latest" "$(grep -E '^install x11/kde' "${T}/order")"
 ANSWER=0; _phase quarterly kde

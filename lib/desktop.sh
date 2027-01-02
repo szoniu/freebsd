@@ -124,7 +124,9 @@ desktop_has_to_be_there() {
     if [[ -z "${missing}" ]]; then return 0; fi
     other=$(_other_branch "${branch}")
     why="Not in the package branch ${branch} at the moment: ${missing}."
-    if there=$(desktop_missing_in "${other}") && [[ -z "${there}" ]]; then
+    if ! there=$(desktop_missing_in "${other}"); then
+        why+=" The branch ${other} could not be asked. Try again, or choose another desktop."
+    elif [[ -z "${there}" ]]; then
         if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && dialog_yesno "Package Branch" \
             "${why}\n\nThe branch ${other} has it. Install from ${other}?"; then
             PKG_BRANCH="${other}"; export PKG_BRANCH
@@ -154,11 +156,15 @@ _offer_other_branch() {
     if [[ -n "${there}" ]]; then return 0; fi
     if ! dialog_yesno "Package Branch" \
         "Not in the package branch ${branch} at the moment: ${missing}.\n\nThe branch ${other} has it. Change the new system to ${other}? What is installed already is replaced by the packages of that branch."; then return 0; fi
-    try "Changing the package branch to ${other}" chroot_sh "$(_emit_pkg_repo_conf "${other}")"
-    # All of them from one branch: a library of the other one may be too new for the desktop
-    try "Replacing the packages by those of ${other}" \
-        chroot_sh 'export ASSUME_ALWAYS_YES=yes; pkg update -f && pkg upgrade -fy'
-    PKG_BRANCH="${other}"; export PKG_BRANCH
+    # All of them from one branch: a library of the other one may be too new for the desktop.
+    # One step: with the new branch named in the file and the packages still of the old one,
+    # --resume would find the desktop there and not ask again.
+    try "Changing the new system to the package branch ${other}" chroot_sh "cp -p ${PKG_REPO_CONF} ${PKG_REPO_CONF}.before
+$(_emit_pkg_repo_conf "${other}")
+export ASSUME_ALWAYS_YES=yes
+if pkg update -f && pkg upgrade -fy; then rm -f ${PKG_REPO_CONF}.before
+else mv ${PKG_REPO_CONF}.before ${PKG_REPO_CONF}; exit 1; fi"
+    if grep -q "(PKG_BRANCH=${other})" "${conf}"; then PKG_BRANCH="${other}"; export PKG_BRANCH; fi
 }
 
 # _de_is_wayland — Wayland tiling compositors use seatd + tty login (no DM, no
