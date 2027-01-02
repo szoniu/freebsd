@@ -22,6 +22,9 @@ _valid_username() {
     [[ "$1" =~ ^[a-z][a-z0-9_-]*$ ]]
 }
 
+# _only_ascii <text> — Nothing but what ly passes on (getEnabledPrintableAscii in its source)
+_only_ascii() { local LC_ALL=C; [[ "$1" != *[!\ -~]* ]]; }
+
 screen_user_config() {
     # --- Root password (with confirmation loop) ---
     local root_pass1 root_pass2 problem
@@ -91,13 +94,20 @@ screen_user_config() {
     export FULLNAME
 
     # --- User password (with confirmation loop) ---
-    local user_pass1 user_pass2
+    local user_pass1 user_pass2 login_screen
     while true; do
         user_pass1=$(dialog_passwordbox "User Password" \
             "Enter password for ${USERNAME}:") || return "${TUI_BACK}"
 
         if [[ -z "${user_pass1}" ]]; then
             dialog_msgbox "Error" "Password cannot be empty."
+            continue
+        fi
+        # A preset need not name it: then it is the one desktop_install takes for this desktop
+        login_screen="${DISPLAY_MANAGER:-none}"
+        if [[ "${login_screen}" == "none" ]]; then login_screen=$(_de_default_dm "${DESKTOP_TYPE:-none}"); fi
+        if [[ "${login_screen}" == "ly" ]] && ! _only_ascii "${user_pass1}"; then
+            dialog_msgbox "Error" "ly, the login screen of this desktop, takes only the letters, digits and signs of ASCII. It leaves out the others (ą, ü, é), and this password would never fit there.\n\nChoose one without them."
             continue
         fi
 
