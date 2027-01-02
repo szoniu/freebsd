@@ -22,8 +22,8 @@ readonly INSTALLER_NAME="FreeBSD TUI Installer"
 # Generated bsdinstall scripted-install file (preamble + setup script).
 : "${BSDINSTALL_SCRIPT:=}"
 
-# FreeBSD distribution sets. The live memstick/DVD ships these in
-# /usr/freebsd-dist with a MANIFEST, so distextract uses them with no network.
+# FreeBSD distribution sets. Media up to 14.x ship them in /usr/freebsd-dist. That of 15.1
+# has only the MANIFEST there: bsdinstall downloads them, into the new system.
 : "${DIST_DIR:=/usr/freebsd-dist}"
 readonly DIST_DEFAULT="kernel.txz base.txz"
 # Optional network dist site (only used if a required set is missing locally).
