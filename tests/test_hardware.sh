@@ -105,6 +105,8 @@ assert_eq "AMD in the processor, far down the bus, next to a card without a driv
 assert_eq "…in the other order as well" "amd amdgpu no" "$(_cards "1 1002 15bf Phoenix1" "5 1a03 2000 ASPEED")"
 assert_eq "Intel and NVIDIA stay a pair, whatever comes third" "nvidia nvidia-modeset yes" "$(_cards "0 8086 9a49 TigerLake" "1 10de 1f99 TU117M" "3 1234 1111")"
 assert_eq "an NVIDIA card FreeBSD does not know leaves the screen to the Intel one" "intel i915kms no" "$(_cards "0 8086 9a49 TigerLake" "1 10de 2f99")"
+assert_eq "…and to the AMD one, which is not at the front of the bus" "amd amdgpu no" "$(_cards "1 10de 2f99" "5 1002 15bf Phoenix1")"
+assert_eq "both new: the Intel one" "intel i915kms no" "$(_cards "0 8086 fd80" "1 10de 2f99")"
 assert_eq "one alone that nobody has a driver for" "unknown  no" "$(_cards "1 1234 1111")"
 unset -f pciconf
 

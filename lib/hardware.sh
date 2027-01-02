@@ -136,11 +136,17 @@ detect_gpu() {
     done < <(_pci_emit_class '0x03' || true)
 
     # A card nobody has a driver for (the one of a server board, of a virtual machine) must not
-    # take the place of one that has
-    if [[ " ${vendors[*]} " =~ \ (intel|amd|nvidia)\  ]]; then
-        local n
+    # take the place of one that has. Nor one too new for FreeBSD to know its name, and maybe
+    # for the driver as well, when there is another: screen_gpu_config can still choose it.
+    local n with_driver=0 with_name=0
+    for n in "${!vendors[@]}"; do
+        if [[ "${vendors[$n]}" == "unknown" ]]; then continue; fi
+        with_driver=1
+        if [[ "${names[$n]}" != "unnamed device" ]]; then with_name=1; fi
+    done
+    if [[ ${with_driver} -eq 1 ]]; then
         for n in "${!vendors[@]}"; do
-            if [[ "${vendors[$n]}" == "unknown" ]]; then unset "buses[$n]" "vids[$n]" "dids[$n]" "names[$n]" "vendors[$n]"; fi
+            if [[ "${vendors[$n]}" == "unknown" || ( ${with_name} -eq 1 && "${names[$n]}" == "unnamed device" ) ]]; then unset "buses[$n]" "vids[$n]" "dids[$n]" "names[$n]" "vendors[$n]"; fi
         done
         buses=("${buses[@]}"); vids=("${vids[@]}"); dids=("${dids[@]}"); names=("${names[@]}"); vendors=("${vendors[@]}")
     fi
@@ -164,8 +170,7 @@ detect_gpu() {
             esac
         done
         if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 && "${names[$dgpu]}" == "unnamed device" ]]; then
-            # Too new for FreeBSD to know its name, so maybe for the driver as well. The screen of
-            # a laptop is on the other one. screen_gpu_config can still choose this one.
+            # Both are new: the screen of a laptop is on the one of the processor
             GPU_VENDOR="${vendors[$igpu]}"; GPU_DEVICE_ID="${dids[$igpu]}"; GPU_DEVICE_NAME="${names[$igpu]}"
             _gpu_driver_for "${GPU_VENDOR}" "${GPU_DEVICE_ID}"
         elif [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then
