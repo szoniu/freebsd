@@ -225,6 +225,7 @@ is_supported_arch() {
 # ensure_dns — Add a fallback nameserver if DNS fails but a raw IP works.
 # FreeBSD ping uses -t (overall timeout, seconds), not Linux's -W.
 ensure_dns() {
+    if _downloads_work; then return 0; fi
     if ! ping -c 1 -t 3 pkg.FreeBSD.org &>/dev/null && ! ping -c 1 -t 3 freebsd.org &>/dev/null; then
         if ping -c 1 -t 3 1.1.1.1 &>/dev/null || ping -c 1 -t 3 8.8.8.8 &>/dev/null; then
             ewarn "DNS resolution failed, adding fallback nameserver 1.1.1.1"
@@ -236,16 +237,36 @@ ensure_dns() {
 }
 
 # has_network — Check basic network connectivity
+# A network can drop ping and let downloads through, and those are what is needed
+_downloads_work() { fetch -q -T 5 -o /dev/null https://pkg.freebsd.org/ &>/dev/null; }
 has_network() {
+    _downloads_work || \
     ping -c 1 -t 3 pkg.FreeBSD.org &>/dev/null || \
     ping -c 1 -t 3 freebsd.org &>/dev/null || \
     ping -c 1 -t 3 1.1.1.1 &>/dev/null
 }
 
+# is_own_dir <directory> — Made by root or by whoever runs this, and nobody else can write
+# to it. One of a fixed name in /tmp can be anybody's, and phases that are "done" are skipped.
+is_own_dir() {
+    local mode owner
+    [[ -d "$1" && ! -L "$1" ]] || return 1
+    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
+    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi
+    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]]
+}
+
+# own_checkpoint_dir — There from the start, and made by us. Somebody else on this machine
+# could put it there in between, with marks for phases that nobody has done.
+own_checkpoint_dir() {
+    ( umask 022; mkdir -p "$(dirname "${CHECKPOINT_DIR}")" )
+    if ( umask 077; mkdir "${CHECKPOINT_DIR}" ) 2>/dev/null || is_own_dir "${CHECKPOINT_DIR}"; then return 0; fi
+    die "${CHECKPOINT_DIR} was put there by somebody else, or cannot be made. Nothing was changed by this step."
+}
+
 # checkpoint_set — Mark a phase as completed
 # Optional 2nd arg is stored as the checkpoint file's content so a later
-# resume can tell *what* was done, not just *that* it was done (e.g. which
-# kernel type was built — see checkpoint_validate "kernel").
+# resume can tell *what* was done, not just *that* it was done.
 checkpoint_set() {
     local name="$1"
     local meta="${2:-}"
@@ -256,7 +277,7 @@ checkpoint_set() {
         on_target=1
         save_state
     fi
-    ( umask 077; mkdir -p "${CHECKPOINT_DIR}" )      # or is_own_dir would refuse it
+    own_checkpoint_dir
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else
@@ -276,44 +297,6 @@ checkpoint_reached() {
 checkpoint_clear() {
     rm -rf "${CHECKPOINT_DIR}"
     einfo "All checkpoints cleared"
-}
-
-# checkpoint_validate — Check if a checkpoint's artifact actually exists
-# Returns 0 if checkpoint is valid, 1 if it should be re-run
-checkpoint_validate() {
-    local name="$1"
-    case "${name}" in
-        preflight)
-            return 1 ;;  # always re-run (fast)
-        disks)
-            [[ -b "${ROOT_PARTITION:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null ;;
-        rootfs_extract)
-            [[ -f "${MOUNTPOINT}/usr/bin/xbps-install" ]] ;;
-        xbps_preconfig)
-            [[ -d "${MOUNTPOINT}/etc/xbps.d/" ]] ;;
-        rootfs_download|rootfs_verify)
-            ls "${MOUNTPOINT}"/void-x86_64-ROOTFS-*.tar.xz &>/dev/null 2>&1 ;;
-        chroot)
-            [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]] ;;
-        kernel)
-            # A vmlinuz must exist on the target...
-            if ! ls "${MOUNTPOINT}/boot/vmlinuz-"* &>/dev/null 2>&1 && \
-               ! ls /boot/vmlinuz-* &>/dev/null 2>&1; then
-                return 1
-            fi
-            # ...and it must be the kernel type the user wants *now*. The
-            # checkpoint file records the type it was built for; if the user
-            # switched (e.g. mainline -> lts -> surface-patched on a re-run or
-            # --resume) the recorded type won't match KERNEL_TYPE, so the
-            # phase must re-run instead of silently keeping the old kernel.
-            local recorded
-            recorded=$(cat "${CHECKPOINT_DIR}/kernel" 2>/dev/null) || true
-            recorded="${recorded//[[:space:]]/}"
-            [[ -z "${recorded}" ]] && return 0  # legacy checkpoint (no type) — trust it
-            [[ "${recorded}" == "${KERNEL_TYPE:-mainline}" ]] ;;
-        *)
-            return 0 ;;  # trust checkpoint for the rest
-    esac
 }
 
 # checkpoint_migrate_to_target — Move checkpoints from /tmp to target disk

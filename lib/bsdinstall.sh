@@ -524,8 +524,10 @@ _loader_set() {
 	_f=/boot/loader.conf
 	_e=\$(printf '%s' "\$1" | sed 's/\\./\\\\./g')
 	touch "\$_f"
-	grep -v "^\${_e}=" "\$_f" > "\$_f.new" 2>/dev/null || true
-	printf '%s="%s"\\n' "\$1" "\$2" >> "\$_f.new"
+	_n=\$(grep -vc "^\${_e}=" "\$_f" || true)
+	{ grep -v "^\${_e}=" "\$_f" || true; printf '%s="%s"\\n' "\$1" "\$2"; } > "\$_f.new"
+	# A full disk: half of it would be without the line that opens an encrypted one
+	[ "\$(wc -l < "\$_f.new")" -eq \$((_n + 1)) ]
 	mv "\$_f.new" "\$_f"
 }
 $( [[ "${FS_PROFILE}" == "zfs" ]] && echo 'sysrc -f /boot/loader.conf zfs_load=YES' )

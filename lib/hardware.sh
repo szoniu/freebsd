@@ -443,14 +443,18 @@ disk_is_blank() {
     done
 }
 
+# _plain — What a disk says about itself goes into windows that act on \n and on escape
+# sequences: a made-up name of a pool could rewrite the question whether to erase it
+_plain() { LC_ALL=C tr -cd 'A-Za-z0-9_./:!+(), -'; }
+
 # disk_description <disk> — Enough to tell it from the one next to it. For a window
 disk_description() {
     local info part type size seen=" " parts=""
     info=$(geom disk list "$1" 2>/dev/null || true)
     printf '/dev/%s  %s  %s\\nSerial number: %s\\n\\n' "$1" \
         "$(sed -n 's/.*Mediasize:[^(]*(\([^)]*\)).*/\1/p' <<< "${info}")" \
-        "$(sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' <<< "${info}")" \
-        "$(sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' <<< "${info}")"
+        "$(sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' <<< "${info}" | _plain)" \
+        "$(sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' <<< "${info}" | _plain)"
     while read -r part type size; do
         part=$(_real_part "${part}")
         if [[ -z "${part}" || "${seen}" == *" ${part} "* ]]; then continue; fi
@@ -474,7 +478,7 @@ _content_without_partitions() {
             *LABELONE*) kind="Linux LVM" ;;
         esac
     fi
-    if [[ -n "${kind}" ]]; then printf ' (%s)' "${kind}"; fi
+    if [[ -n "${kind}" ]]; then printf ' (%s)' "$(_plain <<< "${kind}")"; fi
 }
 
 # _zfs_and_in_use <disk> — What the table of partitions does not say: a pool that has more
@@ -486,19 +490,19 @@ _zfs_and_in_use() {
         if [[ -z "${part}" ]]; then continue; fi
         if [[ -e "${ELI_DIR}/${part}.eli" ]]; then part+=".eli"; text+="\\nIn use right now: the encrypted ${part%.eli} is open"; fi
         label=$(zdb -l "/dev/${part}" 2>/dev/null) || continue
-        pool=$(awk -F"'" '$1 ~ /^ *name: $/ { print $2; exit }' <<< "${label}")
+        pool=$(awk -F"'" '$1 ~ /^ *name: $/ { print $2; exit }' <<< "${label}" | _plain)
         if [[ -z "${pool}" || "${seen}" == *" ${pool} "* ]]; then continue; fi
         seen+="${pool} "
         others=$(awk -F"'" '$1 ~ /^ *path: $/ { print $2 }' <<< "${label}")
         if [[ "$(grep -c . <<< "${others}")" -gt 1 || "$(awk '$1 == "vdev_children:" { print $2; exit }' <<< "${label}")" -gt 1 ]]; then
-            text+="\\nThe ZFS pool ${pool} is on more disks than this one, and may be lost without it: $(paste -sd' ' - <<< "${others}")"
+            text+="\\nThe ZFS pool ${pool} is on more disks than this one, and may be lost without it: $(paste -sd' ' - <<< "${others}" | _plain)"
         fi
     done
     for pool in $(zpool list -H -o name 2>/dev/null || true); do
-        if _pool_uses_target "${pool}"; then text+="\\nIn use right now: the ZFS pool ${pool}"; fi
+        if _pool_uses_target "${pool}"; then text+="\\nIn use right now: the ZFS pool $(_plain <<< "${pool}")"; fi
     done
     while read -r part label; do
-        if [[ "${part}" == /dev/* ]] && _is_on_target "${part}"; then text+="\\nIn use right now: ${part} is mounted at ${label}"; fi
+        if [[ "${part}" == /dev/* ]] && _is_on_target "${part}"; then text+="\\nIn use right now: ${part} is mounted at $(_plain <<< "${label}")"; fi
     done <<< "$(mount -p 2>/dev/null | awk '{ print $1, $2 }')"
     if [[ -n "${text}" ]]; then printf '%s\\n' "${text}"; fi
 }
@@ -546,7 +550,7 @@ get_disk_list_for_dialog() {
         serial=$(geom disk list "${name}" 2>/dev/null | sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' | head -1) || serial=""
         echo "/dev/${name}"
         # Two of the same model differ in nothing else
-        echo "${size} ${model} (${tran})${serial:+  ${serial}}"
+        echo "$(_plain <<< "${size} ${model} (${tran})${serial:+  ${serial}}")"
     done
 }
 

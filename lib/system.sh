@@ -378,7 +378,8 @@ WIFISCRIPT
 # not abort an otherwise finished install.
 _system_pkg_clean() {
     try "Cleaning pkg cache (pkg clean -ay)" \
-        chroot_sh 'pkg clean -ay 2>/dev/null || true'
+        chroot_sh 'pkg clean -ay 2>/dev/null || true
+rm -rf /usr/freebsd-dist      # the sets bsdinstall has downloaded, it leaves them there'
 }
 
 # system_finalize — the "finalize" install phase (last in screen_progress).

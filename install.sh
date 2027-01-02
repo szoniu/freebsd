@@ -74,6 +74,8 @@ own_dry_run_dir() {
     _DRY_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/freebsd-installer-dry-run.XXXXXX")
     CHECKPOINT_DIR="${_DRY_RUN_DIR}/checkpoints"
     export CHECKPOINT_DIR
+    # The next --install reads a fixed name, and a rehearsal is not what it should install
+    if [[ ${CONFIG_GIVEN} -eq 0 && "${MODE}" != "install" ]]; then CONFIG_FILE="${CONFIG_FILE%.conf}-dry-run.conf"; fi
 }
 remove_dry_run_dir() { if [[ -n "${_DRY_RUN_DIR}" ]]; then rm -rf "${_DRY_RUN_DIR}"; _DRY_RUN_DIR=""; fi; }
 
@@ -248,6 +250,7 @@ run_post_install() {
     # After that: it keeps the system as it is now for good, and the progress has the hashes
     create_baseline_be
     chroot_teardown
+    close_encrypted
     if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && dialog_yesno "Reboot" "Installation complete.${without}\n\nReboot now?"; then
         einfo "Rebooting..."
         if [[ "${DRY_RUN}" != "1" ]]; then reboot; else einfo "[DRY-RUN] Would reboot"; fi

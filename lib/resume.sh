@@ -319,16 +319,6 @@ remove_resume_copy() {
     _RESUME_COPY=""
 }
 
-# is_own_dir <directory> — Made by root or by whoever runs this, and nobody else can write
-# to it. One of a fixed name in /tmp can be anybody's, and phases that are "done" are skipped.
-is_own_dir() {
-    local mode owner
-    [[ -d "$1" && ! -L "$1" ]] || return 1
-    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
-    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi
-    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]]
-}
-
 # --- --resume -----------------------------------------------------------------
 
 # _mounted_ufs — "da0p2 at /media": looking into it would need another mount

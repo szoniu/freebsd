@@ -132,7 +132,10 @@ gpu_install() {
             chroot_loader_conf_set "hw.nvidiadrm.modeset" "1"
             _gpu_kld_list_append "nvidia-modeset"
             ;;
-        none|unknown|"")
+        none)
+            einfo "No graphics driver, as chosen"
+            ;;
+        unknown|"")
             # No GPU resolved (or detection failed). Install the drm-kmod
             # metaport best-effort so a later manual `kldload` has the kmods
             # available, but don't touch kld_list (we don't know which to load).

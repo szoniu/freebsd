@@ -12,7 +12,7 @@ chroot_exec() {
         einfo "[DRY-RUN] chroot ${MOUNTPOINT}: $*"
         return 0
     fi
-    chroot "${MOUNTPOINT}" "$@"
+    ( unset PKG_DBDIR PKG_CACHEDIR TMPDIR; chroot "${MOUNTPOINT}" "$@" )      # see chroot_pkg
 }
 
 # chroot_sh — run a /bin/sh -c script inside the target (pipes, redirects,
@@ -23,7 +23,7 @@ chroot_sh() {
         einfo "[DRY-RUN] chroot ${MOUNTPOINT} sh -c: ${script}"
         return 0
     fi
-    chroot "${MOUNTPOINT}" /bin/sh -c "${script}"
+    ( unset PKG_DBDIR PKG_CACHEDIR TMPDIR; chroot "${MOUNTPOINT}" /bin/sh -c "${script}" )      # see chroot_pkg
 }
 
 # chroot_loader_conf_set — set a /boot/loader.conf tunable on the target WITHOUT
@@ -49,9 +49,20 @@ chroot_loader_conf_set() {
     local esc="${name//./\\.}"
     try "loader.conf: ${name}=${value}" \
         chroot_sh "f=/boot/loader.conf; touch \"\$f\"; \
-grep -v '^${esc}=' \"\$f\" > \"\$f.new\" 2>/dev/null || true; \
-printf '%s=\"%s\"\\n' '${name}' '${value}' >> \"\$f.new\"; \
-mv \"\$f.new\" \"\$f\""
+n=\$(grep -vc '^${esc}=' \"\$f\"); \
+{ grep -v '^${esc}=' \"\$f\"; printf '%s=\"%s\"\\n' '${name}' '${value}'; } > \"\$f.new\" 2>/dev/null; \
+if [ \"\$(wc -l < \"\$f.new\")\" -eq \$((n + 1)) ]; then mv \"\$f.new\" \"\$f\"; \
+else rm -f \"\$f.new\"; echo 'No room for loader.conf' >&2; exit 1; fi"
+}
+
+# close_encrypted — At the very end, for who does not reboot. Not in the exit trap: --resume
+# goes on with the disk that is open.
+close_encrypted() {
+    local part
+    if [[ "${DRY_RUN:-0}" == "1" || "${_TARGET_MOUNTED:-0}" == "1" ]]; then return 0; fi
+    for part in $(gpart show -p "${TARGET_DISK}" 2>/dev/null | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
+        if [[ -e "${ELI_DIR}/${part}.eli" ]]; then geli detach "/dev/${part}.eli" 2>/dev/null || true; fi
+    done
 }
 
 # chroot_devfs_rule_add — grant a group access to a /dev subtree on the target,

@@ -199,12 +199,12 @@ fi
 
 # gettytab entry (idempotent).
 if ! grep -q "^Ly|" /etc/gettytab 2>/dev/null; then
-    printf "\nLy|Ly Display Manager:\\\n\t:lo=/usr/local/bin/ly_wrapper:al=root:\n" >> /etc/gettytab
+    printf "%s\n" "" "Ly|Ly Display Manager:\\" "	:lo=/usr/local/bin/ly_wrapper:al=root:" >> /etc/gettytab
 fi
 
 # Point ttyv1 at it, keeping a backup of the original line.
 cp -n /etc/ttys /etc/ttys.orig 2>/dev/null || true
-sed -i "" -E "s|^ttyv1[[:space:]]+"[^"]*"([[:space:]]+.*)|ttyv1	"/usr/libexec/getty Ly"\1|" /etc/ttys
+sed -i "" -E "s|^ttyv1[[:space:]]+\"[^\"]*\"([[:space:]]+.*)|ttyv1	\"/usr/libexec/getty Ly\"\\1|" /etc/ttys
 
 if grep -Eq "^ttyv1[[:space:]].*getty[[:space:]]+Ly" /etc/ttys; then
     echo "ly wired on ttyv1 (fallback path)"

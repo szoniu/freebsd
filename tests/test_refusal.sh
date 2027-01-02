@@ -333,6 +333,8 @@ _zfs_label nda0p4 tank 1 /dev/nda0p4
 assert_eq "the whole of a pool: nothing more to say" "no" "$(_shown nda0 >/dev/null; _has 'pool tank')"
 echo nda0p4 > "${POOL_ON}"
 assert_eq "in use right now" "yes" "$(_shown nda0 >/dev/null; _has 'In use right now: the ZFS pool zroot')"
+_zfs_label nda0p4 'ta\nnk\033[2J' 2 '/dev/x\nSerial number: S-other' $'/dev/y\e[1A'
+assert_eq "a disk cannot write into the window about it" "0 0 1" "$(_shown nda0 >/dev/null; grep -cE '[\]033|[\]nSerial number: S-other|[\]nnk' "${T}/asked") $(LC_ALL=C grep -c $'\e' "${T}/asked") $(grep -c 'ZFS pool tannk0332J is on more disks' "${T}/asked")"
 assert_eq "two of the same model: the list has their serial numbers" "1T x (nvme)  S-nda0" "$(CHOICE=nda0 _screen get_disk_list_for_dialog : : | sed -n 2p)"
 
 echo "=== Not the name of a whole disk ==="
