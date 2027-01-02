@@ -84,6 +84,8 @@ cleanup() {
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
     remove_geli_passfile || true
+    give_keymap_back || true
+    remove_bsdinstall_tmp || true
     release_probe || true
     remove_resume_copy || true
     remove_dry_run_dir || true
@@ -104,6 +106,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap - EXIT; cleanup; exit 130' INT
 trap 'trap - EXIT; cleanup; exit 143' TERM
+# Of its own: while it waits for an answer and the terminal goes away, bash does not get to
+# the one for EXIT, and the passphrase of the disk stayed in /tmp. With nohup it goes on.
+trap 'trap - EXIT; cleanup; exit 129' HUP
 
 # --- Arguments ---
 MODE="full"

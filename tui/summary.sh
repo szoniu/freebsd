@@ -52,11 +52,7 @@ screen_summary() {
         summary+="Filesystem:   UFS (soft-updates+journal, no bectl)\n"
     fi
     if [[ "${GELI_ROOT:-0}" == "1" ]]; then
-        if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
-            summary+="Encryption:   GELI, bsdinstall asks for the passphrase (verify boot-unlock on this HW)\n"
-        else
-            summary+="Encryption:   GELI; the passphrase is asked for next (verify boot-unlock on this HW)\n"
-        fi
+        summary+="Encryption:   GELI; the passphrase is asked for next (verify boot-unlock on this HW)\n"
         if [[ "${SWAP_TYPE:-none}" == "partition" ]]; then summary+="              the swap is encrypted with it\n"; fi
     else
         summary+="Encryption:   none (root not encrypted)\n"
@@ -127,7 +123,8 @@ screen_summary() {
     summary+="Username:     ${USERNAME:-user}"
     [[ -n "${FULLNAME:-}" ]] && summary+=" (${FULLNAME})"
     summary+="\n"
-    summary+="Groups:       ${USER_GROUPS:-wheel,operator,video}\n"
+    local groups="${USER_GROUPS-wheel,operator,video}"
+    summary+="Groups:       ${groups:-none}\n"
     summary+="Priv tool:    ${PRIV_TOOL:-doas}\n"
 
     # Device profile + opt-in peripheral tools (only show what is relevant).

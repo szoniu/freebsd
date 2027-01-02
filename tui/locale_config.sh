@@ -74,7 +74,7 @@ Tip: run 'ls /usr/share/zoneinfo/' on the live system to list zones." \
         "fr.kbd"    "French" \
         "es.kbd"    "Spanish" \
         "it.kbd"    "Italian" \
-        "br275.kbd" "Brazilian Portuguese" \
+        "br.kbd"    "Brazilian Portuguese" \
         "ru.kbd"    "Russian" \
         "jp.kbd"    "Japanese" \
         "custom"    "Enter a custom keymap") \
@@ -92,8 +92,17 @@ Tip: run 'ls /usr/share/zoneinfo/' on the live system to list zones." \
         keymap_choice="${keymap_choice}.kbd"
     fi
 
+    local problem; problem=$(account_problem KEYMAP "${keymap_choice}")
+    if [[ -n "${problem}" ]]; then
+        dialog_msgbox "Error" "${problem}" || true
+        return "${TUI_BACK}"
+    fi
+
     KEYMAP="${keymap_choice}"
     export KEYMAP
+    # The passwords are typed two screens from here, and at the console of the new system
+    # afterwards: with the same keys they have to be the same passwords
+    use_keymap "${KEYMAP}" || true      # screen_user_config says so
 
     einfo "Timezone: ${TIMEZONE}, Locale: ${LOCALE} (class ${LOCALE_CLASS}), Keymap: ${KEYMAP}"
     return "${TUI_NEXT}"

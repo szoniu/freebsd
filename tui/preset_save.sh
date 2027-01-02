@@ -36,8 +36,25 @@ import." || yn_rc=$?
         return "${TUI_NEXT}"
     fi
 
-    preset_export "${file}"
-    einfo "Configuration preset saved to ${file}"
+    # Whoever gets the file can try passwords against them, and the other machine would have
+    # the same ones, root included
+    local with=0
+    yn_rc=0
+    dialog_yesno "Passwords in the Preset" \
+        "Put the passwords of root and ${USERNAME:-the user} into the preset as well (as hashes)?\n\n\
+Yes: the other machine gets the same passwords, and whoever has the file can\n\
+try to guess them. No: they are asked for there." || yn_rc=$?
+    case "${yn_rc}" in
+        0) with=1 ;;
+        1) ;;
+        *) return "${TUI_BACK}" ;;
+    esac
+
+    if ! PRESET_WITH_PASSWORDS="${with}" preset_export "${file}"; then
+        dialog_msgbox "Preset NOT Saved" \
+            "The preset could not be written to:\n  ${file}\n\n/root of the medium is read-only until: mount -uw /" || true
+        return "${TUI_NEXT}"
+    fi
 
     dialog_msgbox "Preset Saved" \
         "Configuration preset saved to:\n  ${file}\n\n\

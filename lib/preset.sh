@@ -17,6 +17,7 @@ readonly -a PRESET_HW_VARS=(
 )
 
 # preset_export — Save configuration as a portable preset
+# The password hashes only with PRESET_WITH_PASSWORDS=1
 preset_export() {
     local file="$1"
     local dir
@@ -58,12 +59,14 @@ preset_export() {
                 fi
             done
             [[ ${is_hw} -eq 1 ]] && continue
+            if [[ "${var}" == *_PASSWORD_HASH && "${PRESET_WITH_PASSWORDS:-0}" != "1" ]]; then continue; fi
 
             if [[ -n "${!var+x}" ]]; then
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${new}" && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
+        echo "# end"
+    } > "${new}" && [[ "$(tail -n 1 "${new}")" == "# end" ]] && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
 
     einfo "Preset exported to ${file}"
 }
@@ -85,6 +88,10 @@ preset_import() {
             saved_hw["${hw_var}"]="${!hw_var}"
         fi
     done
+
+    # Of a preset that was loaded before this one. The account of the one with the password
+    # of the other would pass for complete.
+    unset ROOT_PASSWORD_HASH USER_PASSWORD_HASH
 
     # Load preset (only non-hardware values)
     config_load "${file}" || return 1

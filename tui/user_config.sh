@@ -11,7 +11,7 @@
 #     minimal) or sudo. The pkg + config wiring happens later in the desktop/
 #     extras phase; here we only record PRIV_TOOL.
 #   * Passwords are hashed with generate_password_hash ($6$ SHA-512) and only
-#     the HASH is stored/exported — never the plaintext. The hash is later fed
+#     the HASH is stored — never the plaintext. The hash is later fed
 #     to `pw usermod -H 0` / the bsdinstall script via stdin, never argv.
 source "${LIB_DIR}/protection.sh"
 
@@ -24,10 +24,14 @@ _valid_username() {
 
 screen_user_config() {
     # --- Root password (with confirmation loop) ---
-    local root_pass1 root_pass2
+    local root_pass1 root_pass2 problem
+    # A preset goes past the screen where it is chosen
+    if ! use_keymap "${KEYMAP:-}"; then
+        dialog_msgbox "Keyboard" "The keyboard could not be switched to ${KEYMAP}, the one of the new system. Take letters and digits for the passwords that are on the same keys on both." || true
+    fi
     while true; do
         root_pass1=$(dialog_passwordbox "Root Password" \
-            "Enter root password:") || return "${TUI_BACK}"
+            "Enter root password (console keyboard: ${KEYMAP:-us.kbd}):") || return "${TUI_BACK}"
 
         if [[ -z "${root_pass1}" ]]; then
             dialog_msgbox "Error" "Password cannot be empty."
@@ -46,7 +50,6 @@ screen_user_config() {
     done
 
     ROOT_PASSWORD_HASH=$(generate_password_hash "${root_pass1}")
-    export ROOT_PASSWORD_HASH
 
     # --- Regular user: login name (validated) ---
     local username
@@ -65,6 +68,8 @@ screen_user_config() {
                 "Invalid username '${username}'.\n\nUse lowercase letters, digits, '_' or '-', and start with a letter."
             continue
         fi
+        problem=$(account_problem USERNAME "${username}")
+        if [[ -n "${problem}" ]]; then dialog_msgbox "Error" "${problem}"; continue; fi
 
         break
     done
@@ -74,9 +79,14 @@ screen_user_config() {
 
     # --- Full name (GECOS, optional) ---
     local fullname
-    fullname=$(dialog_inputbox "Full Name" \
-        "Enter the full name for ${USERNAME} (optional):" \
-        "${FULLNAME:-}") || return "${TUI_BACK}"
+    while true; do
+        fullname=$(dialog_inputbox "Full Name" \
+            "Enter the full name for ${USERNAME} (optional):" \
+            "${FULLNAME:-}") || return "${TUI_BACK}"
+        problem=$(account_problem FULLNAME "${fullname}")
+        if [[ -z "${problem}" ]]; then break; fi
+        dialog_msgbox "Error" "${problem}"
+    done
     FULLNAME="${fullname}"
     export FULLNAME
 
@@ -103,13 +113,18 @@ screen_user_config() {
     done
 
     USER_PASSWORD_HASH=$(generate_password_hash "${user_pass1}")
-    export USER_PASSWORD_HASH
 
     # --- Supplementary groups (FreeBSD defaults: wheel,operator,video) ---
     local groups
-    groups=$(dialog_inputbox "User Groups" \
-        "Supplementary groups for ${USERNAME} (comma-separated):" \
-        "${USER_GROUPS:-wheel,operator,video}") || return "${TUI_BACK}"
+    while true; do
+        groups=$(dialog_inputbox "User Groups" \
+            "Supplementary groups for ${USERNAME} (comma-separated):" \
+            "${USER_GROUPS-wheel,operator,video}") || return "${TUI_BACK}"
+        groups="${groups// /}"
+        problem=$(account_problem USER_GROUPS "${groups}")
+        if [[ -z "${problem}" ]]; then break; fi
+        dialog_msgbox "Error" "${problem}"
+    done
     USER_GROUPS="${groups}"
     export USER_GROUPS
 

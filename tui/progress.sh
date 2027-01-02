@@ -137,6 +137,9 @@ screen_progress() {
     # it is ours to unmount at the end.
     if checkpoint_reached "mount_target"; then _use_base_system; _TARGET_MOUNTED=1; fi
 
+    # Every program started from here on would have them, the scripts of packages too
+    export -n ROOT_PASSWORD_HASH USER_PASSWORD_HASH
+
     # Stream command output to the terminal (and the log) during the long phases.
     export LIVE_OUTPUT=1
 
