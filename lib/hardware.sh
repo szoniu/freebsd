@@ -531,7 +531,7 @@ detect_disks() {
         human=$(printf '%s\n' "${info}" | sed -n 's/.*Mediasize:[^(]*(\([^)]*\)).*/\1/p' | head -1) || human=""
         model=$(printf '%s\n' "${info}" | sed -n 's/^[[:space:]]*descr:[[:space:]]*//p' | head -1 | _plain) || model=""
         rot=$(printf '%s\n' "${info}" | awk '/rotationrate:/{print $2; exit}') || rot=""
-        [[ -z "${human}" && -n "${bytes}" ]] && human="$(( bytes / 1024 / 1024 / 1024 ))G"
+        if [[ -z "${human}" && "${bytes}" =~ ^[0-9]+$ ]]; then human="$(( bytes / 1024 / 1024 / 1024 ))G"; fi
         case "${d}" in
             nda*|nvd*) tran="nvme" ;;
             ada*)      tran="sata" ;;
