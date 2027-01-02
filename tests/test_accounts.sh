@@ -113,6 +113,7 @@ assert_eq "a directory for root only, and nothing of the menu of the medium" "ra
 assert_eq "…nothing is left of it" "0" "$(find "${T}/tmp" -name '*bsdinstall*' | wc -l | tr -d ' ')"
 : > "${LOG_FILE}"; BSD_FAILS=1 _bsd >/dev/null
 assert_eq "it failed: what it says about that is in our log, without the hashes" "1 1 0" "$(grep -c 'no such sector' "${LOG_FILE}") $(grep -c 'x <hash> y <hash> z' "${LOG_FILE}") $(grep -c '[$]a' "${LOG_FILE}")"
+assert_eq "…and it does not pass for done" "" "$(BSD_FAILS=1 _bsd)"
 assert_eq "the exit trap deletes it as well" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_bsdinstall_tmp)"
 _dry() { ( DRY_RUN=1 FS_PROFILE=ufs TARGET_DISK=da0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH="$1"; bsdinstall_run ) > "${T}/dry" 2>&1; echo "$(grep -c 'salt' "${T}/dry") $(grep -c '<hash>' "${T}/dry")"; }
 assert_eq "a dry run shows the script without the hashes, of whatever kind" "0 1|0 1|0 1" "$(_dry '$6$salt$hash')|$(_dry '$2b$10$salt')|$(_dry '$5$rounds=5000$salt$x')"
@@ -125,10 +126,10 @@ _phrase() {
     ( FS_PROFILE="$1" GELI_ROOT=1 KEYMAP=de.kbd; shift; typed=("$@"); echo 0 > "${T}/n"; _has_terminal() { [[ -z "${NO_TTY:-}" ]]; }; zfsboot_takes_passphrase() { [[ -z "${OTHER_ZFSBOOT:-}" ]]; }; dialog_msgbox() { echo "$1: $2" >> "${T}/said"; }; use_keymap() { echo "$1" >> "${T}/maps"; [[ -z "${NO_KEYS:-}" ]]; }; : > "${T}/said"; : > "${T}/maps"
       dialog_passwordbox() { local n; n=$(cat "${T}/n"); echo $(( n + 1 )) > "${T}/n"; printf '%s\n' "${typed[n]:-}"; }
       trap 'give_keymap_back' EXIT
-      _ask_geli_passphrase 2>/dev/null; if [[ -z "${_GELI_PASSFILE}" ]]; then echo "not asked"; exit 0; fi; printf '[%s]' "$(cat "${_GELI_PASSFILE}")" ) || echo stops
+      _ask_geli_passphrase 2>/dev/null; echo typed >> "${T}/maps"; if [[ -z "${_GELI_PASSFILE}" ]]; then echo "not asked"; exit 0; fi; printf '[%s]' "$(cat "${_GELI_PASSFILE}")" ) || echo stops
 }
 assert_eq "ZFS is asked by us as well, with every sign as it was typed" "[ two words ]" "$(_phrase zfs ' two words ' ' two words ')"
-assert_eq "…typed with the keyboard of the loader, and back" "us.kbd de.kbd" "$(paste -sd' ' "${T}/maps")"
+assert_eq "…typed with the keyboard of the loader, and back at once" "us.kbd de.kbd typed" "$(paste -sd' ' "${T}/maps")"
 assert_eq "…back as well when somebody gives up" "stops us.kbd de.kbd" "$(eval "$(declare -f _phrase | sed '1s/_phrase/_gives_up/; s/dialog_passwordbox () *$/&/; s/printf .%s.n. "${typed\[n\]:-}"/return 1/')"; _gives_up zfs a) $(paste -sd' ' "${T}/maps")"
 assert_eq "…and the exit trap does that" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c give_keymap_back)"
 assert_eq "the keyboard could not be switched: says so first" "[good1] 1" "$(NO_KEYS=1 _phrase zfs good1 good1) $(grep -c 'could not be switched' "${T}/said")"
