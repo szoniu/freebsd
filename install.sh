@@ -231,6 +231,7 @@ preflight_checks() {
             if [[ "${FORCE}" == "1" ]]; then ewarn "Missing deps (forced)"
             else die "Missing dependencies"; fi
         fi
+        desktop_has_to_be_there
     fi
     einfo "Preflight checks passed"
 }

@@ -65,6 +65,72 @@ _de_packages() {
     esac
 }
 
+# _dm_packages — package(s) of a display manager. Xfce's LightDM greeter is a separate one.
+_dm_packages() {
+    case "$1" in
+        ly)      echo "x11/ly" ;;
+        sddm)    echo "x11/sddm" ;;
+        gdm)     echo "gdm" ;;
+        lightdm) echo "lightdm lightdm-gtk-greeter" ;;
+        *)       echo "" ;;      # tty login (sway/niri/hyprland)
+    esac
+}
+
+# _dm_of_desktop — the chosen display manager, else the one of the desktop. "none" means tty
+# login, which only the Wayland tiling compositors have.
+_dm_of_desktop() {
+    local dm="${DISPLAY_MANAGER:-}"
+    if [[ -z "${dm}" || "${dm}" == "none" ]]; then dm="$(_de_default_dm "${DESKTOP_TYPE:-none}")"; fi
+    echo "${dm}"
+}
+
+# desktop_missing_in <branch> — Which packages of the desktop this branch of the repository
+# does not have. Nothing when all of them are there; fails when the repository does not say.
+#
+# A branch is built anew all the time, and what could not be built is simply not in it: on
+# 02.01.2027 latest for FreeBSD 15 had neither kde nor gnome, quarterly had no lxqt. The
+# catalogue is read on its way in (10 MB, nothing of it is kept): /var of the medium is small.
+desktop_missing_in() {
+    local branch="$1" wanted p url known missing=""
+    wanted="$(_de_packages "${DESKTOP_TYPE:-none}")"
+    if [[ -z "${wanted}" ]]; then return 0; fi
+    wanted+=" $(_dm_packages "$(_dm_of_desktop)")"
+    url="https://pkg.freebsd.org/FreeBSD:$(uname -r | cut -d. -f1):$(uname -m)/${branch}/packagesite.pkg"
+    # Every line begins {"name":"kde","origin":"x11/kde"; those further on are of what it needs.
+    # cut and not sed: that one takes 22 seconds for it on FreeBSD
+    known=$(fetch -q -T 20 -o - "${url}" 2>/dev/null | tar -xOf - packagesite.yaml 2>/dev/null \
+        | LC_ALL=C cut -d'"' -f4,8 | tr '"' '\n') || return 1
+    if ! grep -qxF pkg <<< "${known}"; then return 1; fi
+    for p in ${wanted}; do
+        if ! grep -qxF -- "${p}" <<< "${known}"; then missing+="${missing:+ }${p}"; fi
+    done
+    echo "${missing}"
+}
+
+_other_branch() { if [[ "$1" == "latest" ]]; then echo "quarterly"; else echo "latest"; fi; }
+
+# desktop_has_to_be_there — Before the disk is erased: stops when the desktop is not in the
+# chosen branch, or takes the other one when somebody says so. Goes on when nobody can tell.
+desktop_has_to_be_there() {
+    local branch="${PKG_BRANCH:-${PKG_BRANCH_DEFAULT}}" other missing there
+    if ! missing=$(desktop_missing_in "${branch}"); then
+        ewarn "The repository does not say whether ${DESKTOP_TYPE} is in the branch ${branch}"
+        return 0
+    fi
+    if [[ -z "${missing}" ]]; then return 0; fi
+    other=$(_other_branch "${branch}")
+    if ! there=$(desktop_missing_in "${other}") || [[ -n "${there}" ]]; then
+        die "Not in the package branch ${branch} at the moment: ${missing}. The branch ${other} does not have all of it either, so ${DESKTOP_TYPE} cannot be installed today. Nothing was changed. Choose another desktop, or none and install it later."
+    fi
+    if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && dialog_yesno "Package Branch" \
+        "Not in the package branch ${branch} at the moment: ${missing}.\n\nThe branch ${other} has it. Install from ${other}?"; then
+        PKG_BRANCH="${other}"; export PKG_BRANCH
+        einfo "pkg branch: ${PKG_BRANCH}"
+        return 0
+    fi
+    die "Not in the package branch ${branch} at the moment: ${missing}. The branch ${other} has it: set PKG_BRANCH=${other}. Nothing was changed."
+}
+
 # _de_is_wayland — Wayland tiling compositors use seatd + tty login (no DM, no
 # Xorg). Everything else is an X11 desktop driven by a display manager.
 _de_is_wayland() {
@@ -249,13 +315,7 @@ desktop_install() {
         return 0
     fi
 
-    # Display manager: honor an explicit DISPLAY_MANAGER choice, else the
-    # per-DE default. "none" means tty login (always the case for Wayland
-    # tiling compositors, which have no DM).
-    dm="${DISPLAY_MANAGER:-}"
-    if [[ -z "${dm}" || "${dm}" == "none" ]]; then
-        dm="$(_de_default_dm "${desktop}")"
-    fi
+    dm="$(_dm_of_desktop)"
 
     # --- session prerequisites -------------------------------------------------
     # dbus is needed everywhere. Wayland tiling compositors need `wayland seatd`
@@ -280,15 +340,8 @@ desktop_install() {
     fi
 
     # --- the desktop environment + display manager -----------------------------
-    # Xfce's LightDM greeter is a separate package; pull it in alongside the DM.
     local -a dm_pkgs=()
-    case "${dm}" in
-        ly)      dm_pkgs=(x11/ly) ;;
-        sddm)    dm_pkgs=(x11/sddm) ;;
-        gdm)     dm_pkgs=(gdm) ;;
-        lightdm) dm_pkgs=(lightdm lightdm-gtk-greeter) ;;
-        "")      dm_pkgs=() ;;  # tty login (sway/niri/hyprland)
-    esac
+    read -ra dm_pkgs <<< "$(_dm_packages "${dm}")"
 
     # Install the DE. Hyprland's binary pkg is inconsistent across 14/15 amd64
     # (DESIGN.md §3) — keep it best-effort so a missing binary doesn't abort the
