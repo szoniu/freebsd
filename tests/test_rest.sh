@@ -39,8 +39,9 @@ echo "=== Who says which phases are done ==="
 _own() { ( rm -rf "${CHECKPOINT_DIR}"; eval "$1"; own_checkpoint_dir 2>/dev/null; echo "$(command ls -ld "${CHECKPOINT_DIR}" | cut -c1-10)" ) || echo stops; }
 assert_eq "made by us: nobody else may write there" "drwx------" "$(umask 000; _own :)"
 assert_eq "one of ours is taken; one that others can write to, or a link, is not" "drwxr-xr-x stops stops" "$(_own 'mkdir -m 755 "${CHECKPOINT_DIR}"') $(_own 'mkdir -m 777 "${CHECKPOINT_DIR}"') $(_own 'mkdir -p "${T}/else"; ln -s "${T}/else" "${CHECKPOINT_DIR}"')"
-_umask() { ( umask 002; rm -rf "${CHECKPOINT_DIR}" "${MOUNTPOINT}"; make_it_last() { :; }; save_state() { :; }; checkpoint_set bsdinstall; checkpoint_migrate_to_target; eval "${1:-}"; checkpoint_set mount_target; command ls "${CHECKPOINT_DIR}" | paste -sd' ' - ) 2>/dev/null || echo stops; }
+_umask() { ( umask 002; rm -rf "${CHECKPOINT_DIR}" "${MOUNTPOINT}"; make_it_last() { :; }; save_state() { :; }; checkpoint_set bsdinstall; if [[ -n "${1:-}" ]]; then mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; fi; checkpoint_migrate_to_target; checkpoint_set mount_target; command ls "${CHECKPOINT_DIR}" | paste -sd' ' - ) 2>/dev/null || echo stops; }
 assert_eq "started with umask 002: the marks on the new system are ours all the same" "bsdinstall mount_target" "$(_umask)"
+assert_eq "…and where an earlier run has left the directory like that" "bsdinstall mount_target" "$(_umask there)"
 rm -rf "${CHECKPOINT_DIR}" "${MOUNTPOINT}"
 # _progress <commands> — screen_progress with every phase a word
 _progress() {
@@ -96,9 +97,9 @@ assert_eq "…and the note says which line to add" "1" "$(grep -c 'include "gpd-
 _notes() { ( R="${T}/n"; mkdir -p "${R}/root"; DEVICE_PROFILE=gpd_pocket4 FS_PROFILE=zfs DESKTOP_TYPE=niri; try() { shift; "$@"; }; chroot() { shift; if [[ "$1" == /bin/sh ]]; then sh -c "$(/bin/sed "s|/root/POST|${R}/root/POST|g" <<< "$3")"; fi; }
     echo "line for the GPD" | _quirk_note_append; _system_write_postinstall_notes; _system_write_postinstall_notes; cat "${R}/root/POST-INSTALL-NOTES.txt" ) 2>/dev/null; }
 assert_eq "the notes about this machine are still there at the end, behind the general part, once each" "1 1 yes" "$(_notes > "${T}/notes"; echo "$(grep -c 'line for the GPD' "${T}/notes") $(grep -c 'POST-INSTALL NOTES' "${T}/notes") $([[ "$(tail -1 "${T}/notes")" == "line for the GPD" ]] && echo yes)")"
-_close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; sysctl() { echo da0 da1; }; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
+_close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; sysctl() { echo da0 da1; }; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { if [[ "$*" == "show -p da0" && -n "${BY_SERIAL:-}" ]]; then return 1; fi; printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
 assert_eq "the encrypted disk is closed at the end, no other one; still mounted: not" "detach /dev/da0p3.eli|" "$(_close 0)|$(_close 1)"
-assert_eq "…also when its table goes by the serial number" "detach /dev/da0p3.eli" "$(eval "$(declare -f _close | /bin/sed "s/gpart () *$/&/; s/da0p1 efi/diskid\/DISK-S1p1 efi/; s/da0p3 freebsd-ufs/diskid\/DISK-S1p3 freebsd-ufs/; s/40 99 da0 GPT/40 99 diskid\/DISK-S1 GPT/")"; glabel() { echo ' diskid/DISK-S1  N/A  da0'; }; _close 0)"
+assert_eq "…also when its table goes by the serial number" "detach /dev/da0p3.eli" "$(eval "$(declare -f _close | /bin/sed "s/gpart () *$/&/; s/da0p1 efi/diskid\/DISK-S1p1 efi/; s/da0p3 freebsd-ufs/diskid\/DISK-S1p3 freebsd-ufs/; s/40 99 da0 GPT/40 99 diskid\/DISK-S1 GPT/")"; glabel() { echo ' diskid/DISK-S1  N/A  da0'; }; BY_SERIAL=1 _close 0)"
 assert_eq "…only when all is done: --resume needs it open" "1 0" "$(sed -n '/^run_post_install()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted)"
 
 echo ""
