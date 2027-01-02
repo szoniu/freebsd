@@ -103,13 +103,14 @@ SH
 printf '#!/bin/sh\ncase "$1" in list) echo tank ;; *) echo "zpool $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/zpool"
 printf '#!/bin/sh\ncase "$1" in status) printf "Name Status Components\\nda0p5.eli ACTIVE da0p5\\n" ;; init) echo "phrase [$(cat)]" >> "${CALLS}" ;; *) echo "geli $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/geli"
 printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; echo "$3" | sed "s|/dev/||" > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
-printf '#!/bin/sh\necho "formats $(cat "${OWN_DEV}/${1#/dev/}")" >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
+printf '#!/bin/sh\nfor p; do :; done; echo "formats $(cat "${OWN_DEV}/${p#/dev/}")" >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
 printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; [ ! -s "${OWN_DEV}/$p" ] || exit 0; [ -e "${OWN_DEV}/gpt/$l" ] || echo "$p" > "${OWN_DEV}/gpt/$l"; echo "$p" > "${OWN_DEV}/$p"; : > "${T_PENDING}"; fi\n' > "${T}/bin/sleep"
 cat > "${T}/bin/bsdinstall" <<'SH'
 #!/bin/sh
 echo "bsdinstall $1" >> "${CALLS}"
 if [ "$1" = scriptedpart ]; then for n in 1 2 3; do echo "da1p$n" > "${OWN_DEV}/da1p$n"; done
-    printf '/dev/da1p1\t/boot/efi\tmsdosfs\trw\t2\t2\n/dev/da1p2\tnone\tswap\tsw\t0\t0\n/dev/da1p3\t/\tufs\trw\t1\t1\n' >> "${PATH_FSTAB}"; fi
+    [ -n "${NO_ESP_LINE:-}" ] || printf '/dev/da1p1\t/boot/efi\tmsdosfs\trw\t2\t2\n' >> "${PATH_FSTAB}"
+    printf '/dev/da1p2\tnone\tswap\tsw\t0\t0\n/dev/da1p3\t/\tufs\trw\t1\t1\n' >> "${PATH_FSTAB}"; fi
 SH
 chmod +x "${T}/bin/"*; export T_PENDING="${T}/pending"
 
@@ -153,7 +154,12 @@ assert_eq "…then the question is its own: ours has nothing to say" "done phras
 _code() { grep bootcode "${CALLS}" | paste -sd'|' -; }
 assert_eq "UFS for BIOS: with the boot code, whatever the medium was started with" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1" "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(_code)"
 assert_eq "…for both as well; for UEFI alone there is none" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1|done " "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(_code)|$(_run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(_code)"
-assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^}/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOTCODE=1 OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
+# The other way round: started in BIOS mode, partedit leaves the ESP out of the fstab, and bootconfig puts the loader only on one that is there
+assert_eq "UFS for UEFI from a medium in BIOS mode: the ESP is in the fstab, so it gets the loader" "done formats da1p1 1" "$(NO_BOOT_PART=1 NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(grep formats "${CALLS}") $(grep -cE '^/dev/gpt/efiboot-ID[[:space:]]+/boot/efi[[:space:]]+msdosfs' "${T}/etc/fstab")"
+assert_eq "…behind the root: bsdinstall unmounts from the end" "/boot/efi" "$(awk 'END { print $2 }' "${T}/etc/fstab")"
+assert_eq "…it is there already: once, and not formatted again" "done  1" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
+assert_eq "…for BIOS alone there is no need of one" "done  0" "$(NO_ESP_LINE=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(grep formats "${CALLS}") $(grep -c /boot/efi "${T}/etc/fstab")"
+assert_eq "partedit fails: the boot code does not make a success of it" "1" "$( ( FS_PROFILE=ufs TARGET_DISK=da1; eval "$(_emit_partition_step 0 2>/dev/null | sed -n '/^ufs_plain_part() {/,/^}/p')"; bsdinstall() { return 1; }; command() { return 1; }; gpart() { echo ' 1 2 1 freebsd-boot'; }; OWN_BOOT=BIOS OWN_DISK=da1; ufs_plain_part x || echo "$?" ) 2>/dev/null)"
 assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"

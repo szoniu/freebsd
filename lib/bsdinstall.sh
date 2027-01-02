@@ -165,12 +165,11 @@ zfsboot_takes_names() {
 #
 # Encryption for UFS: PARTITIONS has no words for GELI, so that step is done here.
 _emit_partition_step() {
-    local swap_token="$1" swap_eli=0 bootcode=0
-    if [[ "${FS_PROFILE}" == "ufs" && "$(_boot_type)" == *BIOS* ]]; then bootcode=1; fi
+    local swap_token="$1" swap_eli=0
     # Next to an encrypted root a swap in the clear would give away what is in memory, its key included
     if [[ "${GELI_ROOT:-0}" == "1" || "${SWAP_ENCRYPTION:-0}" == "1" ]]; then swap_eli=1; fi
     # All of them, or one that is left in the environment would count
-    printf 'OWN_BOOTCODE=%s\n' "${bootcode}"
+    printf 'OWN_BOOT=%q\n' "$(_boot_type)"
     printf 'OWN_DEV=/dev UFS_STEP="" OWN_ID=%s OWN_DISK=%q OWN_SWAP_ELI=%s OWN_ZFSBOOT=%q OWN_PASSFILE=%q\n' \
         "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" "${TARGET_DISK#/dev/}" "${swap_eli}" "${ZFSBOOT_PROG}" "${_GELI_PASSFILE}"
     cat <<'STEP'
@@ -204,13 +203,24 @@ own_zfsboot() {
 # own_names - no name of a disk in the fstab
 ufs_plain_part() {
 	command bsdinstall "$@" || return
-	# It writes this only when the medium itself was started in BIOS mode. Without it the
-	# new system does not start there, and nothing says so before.
-	if [ "$OWN_BOOTCODE" = 1 ]; then
-		i=$(gpart show "$OWN_DISK" | awk '$4 == "freebsd-boot" { print $3; exit }'); [ -n "$i" ] || return
-		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i "$i" "$OWN_DISK"
-	fi
+	# partedit goes by what the medium itself was started with. In UEFI mode it writes no boot
+	# code for BIOS; in BIOS mode it leaves the ESP out of the fstab, and bootconfig puts the
+	# loader only on one that is in there. Neither disk started, and nothing said so before.
+	case "$OWN_BOOT" in
+	*BIOS*)
+		i=$(own_part_of freebsd-boot); [ -n "$i" ] || return
+		gpart bootcode -b /boot/pmbr -p /boot/gptboot -i "$i" "$OWN_DISK" || return ;;
+	esac
+	case "$OWN_BOOT" in
+	*UEFI*)
+		if ! awk '$2 == "/boot/efi" { found = 1 } END { exit !found }' "$PATH_FSTAB"; then
+			i=$(own_part_of efi); [ -n "$i" ] || return
+			newfs_msdos -F 32 -c 1 -L EFISYS "/dev/${OWN_DISK}p$i" || return
+			printf '/dev/%sp%s\t/boot/efi\tmsdosfs\trw\t2\t2\n' "$OWN_DISK" "$i" >> "$PATH_FSTAB"
+		fi ;;
+	esac
 }
+own_part_of() { gpart show "$OWN_DISK" | awk -v t="$1" '$4 == t { print $3; exit }'; }
 own_names() {
 	for dev in $(awk -v d="/dev/${OWN_DISK}p" 'index($1, d) == 1 { print $1 }' "$PATH_FSTAB"); do
 		part=${dev#/dev/} eli=""
