@@ -389,6 +389,11 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **Noctalia is not in this installer** (decided 31.12.2026: version 5 is another program, version 4 needs a quickshell of
   its own). An option this version does not know, from an old preset or config, is skipped: a warning, and a window from
   `say_dropped_options` when somebody is there.
+- **The keymap of the console is not that of Xorg.** `_setup_x11_keyboard` writes `00-keyboard.conf`, and for SDDM
+  `sddm_xkb_layout` as well: its `Xsetup` runs `setxkbmap -layout us` over it otherwise (there AltGr+L was Alt+L, the button
+  Sleep). The two lists of names differ (uk → gb), one not in the wizard gets a note instead of a guess.
+- **Xorg without a graphics driver needs `Driver "scfb"`** (`_setup_x11_framebuffer`, UEFI only), or it stops at "Cannot run
+  in framebuffer mode". Never with a driver: the file would take it away.
 - **gum splits `--selected` on commas** — escape them as `\,`.
 - **gum is unpacked into a new `mktemp -d` directory in every run** and deleted by `remove_bundled_gum` in the exit trap.
   Never a fixed path under `/tmp`: root would run what another user put there. The shell function `gum()` calls it,
@@ -471,6 +476,7 @@ bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, i
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)
 bash tests/test_pkg_branch.sh    # pkg repo branch: ${ABI} verbatim, BOTH repos, before bootstrap, preset injection
+bash tests/test_x11.sh           # the keyboard of the login screen, a picture without a driver
 bash tests/shellcheck.sh         # Static analysis (needs shellcheck)
 ```
 
