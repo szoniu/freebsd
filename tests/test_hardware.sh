@@ -87,11 +87,10 @@ assert_eq "both cards are found" "0 8086 fd80 unnamed device|1 1234 1111 unnamed
 assert_eq "WiFi: one with a name, and the last one on the list without" "0 8086 7e40 Meteor Lake PCH CNVi WiFi|2 14c3 7925 unnamed device" "$(_pci_emit_class 0x0280 | paste -sd'|' -)"
 assert_eq "the check on the medium finds the cards as well" "8086 fd80 unnamed device|1234 1111 unnamed device" "$(_pci_class_devices 0x03 | paste -sd'|' -)"
 assert_eq "…and the WiFi" "8086 7e40 Meteor Lake PCH CNVi WiFi|14c3 7925 unnamed device" "$(_pci_class_devices 0x0280 | paste -sd'|' -)"
-eval "all_of_them() $(declare -f pciconf | tail -n +2)"
-pciconf() { all_of_them | sed '/^vgapci1/,/display/d'; }      # a laptop with the Intel one alone
+# The other one is nothing the installer has a driver for, and it does not take the place of the Intel one
 detect_gpu >/dev/null 2>&1
-assert_eq "the Intel one gets its driver" "intel i915kms" "${GPU_VENDOR} ${GPU_KMOD}"
-unset -f pciconf all_of_them
+assert_eq "the Intel one gets its driver" "intel i915kms no" "${GPU_VENDOR} ${GPU_KMOD} ${HYBRID_GPU}"
+unset -f pciconf
 
 echo ""
 echo "=== Test: GPU driver selection (_gpu_driver_for) ==="

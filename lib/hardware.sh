@@ -153,7 +153,11 @@ detect_gpu() {
                 *)      if [[ "${buses[$i]}" == "0" ]]; then igpu=${i}; else dgpu=${i}; fi ;;
             esac
         done
-        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then
+        if [[ ${igpu} -ge 0 && ${dgpu} -ge 0 && "${vendors[$dgpu]}" == "unknown" && "${vendors[$igpu]}" != "unknown" ]]; then
+            # No driver for that one, and it would take away the one of the processor
+            GPU_VENDOR="${vendors[$igpu]}"; GPU_DEVICE_ID="${dids[$igpu]}"; GPU_DEVICE_NAME="${names[$igpu]}"
+            _gpu_driver_for "${GPU_VENDOR}" "${GPU_DEVICE_ID}"
+        elif [[ ${igpu} -ge 0 && ${dgpu} -ge 0 ]]; then
             HYBRID_GPU="yes"
             IGPU_VENDOR="${vendors[$igpu]}"; IGPU_DEVICE_NAME="${names[$igpu]}"
             DGPU_VENDOR="${vendors[$dgpu]}"; DGPU_DEVICE_NAME="${names[$dgpu]}"
