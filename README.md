@@ -339,7 +339,7 @@ bectl activate pre-upgrade-2026-06-15     # ustaw jako trwały domyślny
 - **Dual-boot.** v0.1 robi **tylko whole-disk auto layout** i kasuje wszystko, co jest na wybranym dysku. Plik ustawień z `PARTITION_SCHEME` innym niż `auto` jest odrzucany.
 - **Resume bez zapisanych ustawień.** `--resume` po restarcie działa od pierwszego zamontowania nowego systemu; ustawień, których nie zdążył zapisać, nie odtwarza z plików systemu (freebsd#2). Przerwany sam `bsdinstall` zaczyna się od nowa przez `--install`.
 - **Secure Boot.** Nieobsługiwany. Historia Secure Boot FreeBSD różni się od linuksowego MOK/shim; na razie wyłącz Secure Boot w firmware.
-- **Szyfrowanie dysku (GELI)** jest opcją dla ZFS i dla UFS, eksperymentalną na kapryśnym UEFI (GPD/Surface): sprawdź odblokowanie przy starcie, zanim na nim polegniesz. Utraconego hasła nie da się odzyskać. Przy UFS o hasło pyta instalator, przy ZFS `bsdinstall`, także z `--non-interactive`. Przy starcie pyta program ładujący, z klawiaturą amerykańską. Wymiana obok zaszyfrowanego systemu jest zawsze szyfrowana. Partycja EFI zostaje jawna.
+- **Szyfrowanie dysku (GELI)** jest opcją dla ZFS i dla UFS, eksperymentalną na kapryśnym UEFI (GPD/Surface): sprawdź odblokowanie przy starcie, zanim na nim polegniesz. Utraconego hasła nie da się odzyskać. O hasło pyta instalator, zanim ruszy dysk, także z `--non-interactive`; przyjmuje tylko znaki, które ma program ładujący. Przy starcie pyta program ładujący, z klawiaturą amerykańską. Wymiana obok zaszyfrowanego systemu jest zawsze szyfrowana. Partycja EFI zostaje jawna.
 
 ## Uruchamianie testów
 
@@ -353,6 +353,7 @@ bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
 bash tests/test_refusal.sh       # kiedy instalator odmawia, zanim dotknie dysku
 bash tests/test_own_names.sh     # etykiety partycji, których nie ma żaden inny dysk
+bash tests/test_accounts.sh      # hasła, konta, sudo, powłoka, presety
 bash tests/test_interrupted.sh   # menu błędu, drugi instalator, dziennik, powrót w tej samej sesji
 bash tests/test_bsdinstall.sh    # generacja pliku bsdinstall (preamble + setup script)
 bash tests/shellcheck.sh         # analiza statyczna / lint (potrzebny shellcheck)

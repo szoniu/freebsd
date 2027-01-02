@@ -191,7 +191,7 @@ list + inline value docs). Highlights vs the Linux siblings:
    `ZFSBOOT_POOL_NAME`, `ZFSBOOT_CONFIRM_LAYOUT=0`, `ZFSBOOT_FORCE_4K_SECTORS=1`,
    `ZFSBOOT_POOL_CREATE_OPTIONS` **set explicitly**, optional `ZFSBOOT_BOOT_TYPE`/`SWAP_*`/
    `GELI_*`) or `_emit_ufs_preamble` (a single `PARTITIONS="DISK GPT { …M efi, …g freebsd-swap,
-   auto freebsd-ufs / }"` line). `ROOTPASS_ENC` carries the root `$6$` hash (`%q`-quoted).
+   auto freebsd-ufs / }"` line).
 2. **SETUP SCRIPT** (after `#!/bin/sh`, runs LAST, chrooted in `/mnt`): `_emit_setup_script` —
    hostname/hosts, base sysrc, `tzsetup`, keymap, locale `login.conf` class + `cap_mkdb`, the
    user account (`pw useradd` + hash via stdin), `pkg bootstrap`/`pkg install bash git doas`,
@@ -313,6 +313,17 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
   written via `chroot_devfs_rule_add`. Applies to Plasma-Wayland too, not just the tiling
   compositors. `kern.evdev.rcpt_mask` already defaults to 12 on 15.1 — permissions are the
   whole problem. Regression guard: `tests/test_devfs_rules.sh`.
+- **The hashes are in no file that stays.** `bsdinstall` keeps two copies of its script in `TMPDIR`, 0644 and for good: it
+  gets a directory of its own (`_BSDINSTALL_TMP`), deleted afterwards, and the copy in the new system makes itself 0700.
+  `ROOTPASS_ENC` is not used: a script is never asked for it. A preset has the hashes only when somebody says so.
+- **The passphrase of the disk is asked for by us, with ZFS as well,** and `own_zfsboot` hands it over. The window of
+  `zfsboot` took letters the loader has no keys for and cut off spaces at the ends, without a word. Typed with `us.kbd`
+  (`use_keymap`), the only one the loader has; the passwords of the accounts with the keymap of the new system.
+- **The account starts with `/bin/sh`.** bash, git and doas/sudo come over the network, and the script in the chroot goes on
+  without: `_system_account_layer` tries again at the end and only then changes the shell. The package `sudo` has the
+  line for `wheel` commented out, so it gets `sudoers.d/wheel`.
+- **What `pw` would refuse is known before the disk is erased** (`account_problem`): unknown groups, a colon in the full
+  name, names of accounts that are there. The medium is the same base system, so its `/etc` is what it is compared with.
 - **`seatd`, not elogind/systemd-logind, for Wayland.** Install `wayland seatd dbus`, `sysrc
   seatd_enable=YES dbus_enable=YES`, and **`sysrc seatd_group=video; pw groupmod video -m USER`** (commonly forgotten →
   the compositor fails silently). `elogind` and `seatd` conflict — pick seatd.
@@ -434,6 +445,7 @@ bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
 bash tests/test_own_names.sh     # labels no other disk has: the ESP that is formatted, the fstab
 bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
+bash tests/test_accounts.sh      # passwords, accounts, sudo, the shell, what presets carry
 bash tests/test_interrupted.sh   # menu after a failure, a second installer, the log, going on in the same session
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)

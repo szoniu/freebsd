@@ -88,6 +88,39 @@ _system_verify_root_password() {
     return 0
 }
 
+# _system_account_layer — The shell of the user, and the tool that makes root of them
+#
+# The script in the chroot has installed them, if the network was there in that minute. It
+# goes on without: then the account had a shell that is not there, and nobody could log in.
+# And sudo comes with the line for the group wheel commented out: it let nobody in.
+ACCOUNT_LAYER_MISSING=""
+_system_account_layer() {
+    ACCOUNT_LAYER_MISSING=""
+    local tool="${PRIV_TOOL:-doas}" p
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then einfo "[DRY-RUN] would check bash, git and ${tool}"; return 0; fi
+    for p in bash git "${tool}"; do
+        if [[ -x "${MOUNTPOINT}/usr/local/bin/${p}" ]]; then continue; fi
+        einfo "${p} is not there yet, trying again"
+        chroot_pkg "${p}" || true
+        if [[ ! -x "${MOUNTPOINT}/usr/local/bin/${p}" ]]; then ACCOUNT_LAYER_MISSING+=" ${p}"; fi
+    done
+    if [[ -n "${USERNAME:-}" && -x "${MOUNTPOINT}/usr/local/bin/bash" ]]; then
+        try "Making bash the shell of ${USERNAME}" chroot_exec pw usermod -n "${USERNAME}" -s /usr/local/bin/bash
+    fi
+    if [[ "${tool}" == "sudo" ]]; then
+        try "Letting the group wheel use sudo" chroot_sh 'mkdir -p /usr/local/etc/sudoers.d
+printf "%%wheel ALL=(ALL:ALL) ALL\n" > /usr/local/etc/sudoers.d/wheel
+chmod 0440 /usr/local/etc/sudoers.d/wheel'
+    else
+        try "Letting the group wheel use doas" chroot_sh 'mkdir -p /usr/local/etc
+echo "permit persist :wheel" > /usr/local/etc/doas.conf'
+    fi
+    if [[ -n "${ACCOUNT_LAYER_MISSING}" ]]; then
+        ewarn "Not installed:${ACCOUNT_LAYER_MISSING}. Log in as root and run: pkg install${ACCOUNT_LAYER_MISSING}"
+        _SKIPPED_STEPS+=("Installing${ACCOUNT_LAYER_MISSING} (pkg install${ACCOUNT_LAYER_MISSING}, as root)")
+    fi
+}
+
 # create_baseline_be — ZFS-only: snapshot the pristine install as a named
 # boot environment. freebsd-update/pkg auto-create BEs on later upgrades, but a
 # clean post-install baseline gives the user an immediate, known-good rollback
@@ -241,7 +274,8 @@ System notes
 ------------
 - ${be_note}
 - ${wifi_note}
-- Privilege escalation uses ${priv} (members of the 'wheel' group).
+- Privilege escalation uses ${priv} (members of the 'wheel' group).${ACCOUNT_LAYER_MISSING:+
+- !! Not installed, the repository could not be reached:${ACCOUNT_LAYER_MISSING}. As root: pkg install${ACCOUNT_LAYER_MISSING}}
 - Locale is set via an /etc/login.conf class (FreeBSD has no /etc/locale.conf);
   cap_mkdb /etc/login.conf was run so the change is live.
 ${input_note}
@@ -362,6 +396,7 @@ system_finalize() {
 
     _system_reassert_login_conf
     _system_verify_root_password
+    _system_account_layer
     _system_reassert_efi_entry
     _system_configure_wifi
     _system_write_postinstall_notes

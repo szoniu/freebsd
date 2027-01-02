@@ -40,6 +40,7 @@ dialog_menu_layout() { echo asked >> "${CALLS}"; [ -z "${WRONG_LAYOUT:-}" ]; }
 disk=$ZFSBOOT_DISKS index=0 align_small="-a 4k" align_big="-a 1m"
 f_eval_catch() { "$@" || exit 1; }
 f_show_err() { read -r key; }
+f_dialog_input_password() { read -r pw_password; }
 f_dialog_title() { :; }
 msg_install=Install msg_zfs_configuration=ZFS
 f_dialog_title "$msg_zfs_configuration"
@@ -78,6 +79,14 @@ done
 			             2g $disk
 			f_eval_catch gpart add \
 					"$align_big" zfs$index freebsd-zfs - $disk
+		if [ "$ZFSBOOT_GELI_ENCRYPTION" ]; then
+			if ! msg_enter_new_password="$msg_geli_password" \
+				f_dialog_input_password
+			then
+				exit 1
+			fi
+			echo "$pw_password" | geli init -bg -J - "$disk"p4
+		fi
 		printf '%s\tnone\tswap\tsw\t0\t0\n' "/dev/$disk$swappart${ZFSBOOT_SWAP_ENCRYPTION:+.eli}" >> "$PATH_FSTAB"
 SH
 cat > "${T}/bin/gpart" <<'SH'
@@ -91,7 +100,7 @@ case "$1" in
 esac
 SH
 printf '#!/bin/sh\ncase "$1" in list) echo tank ;; *) echo "zpool $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/zpool"
-printf '#!/bin/sh\ncase "$1" in status) printf "Name Status Components\\nda0p5.eli ACTIVE da0p5\\n" ;; *) echo "geli $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/geli"
+printf '#!/bin/sh\ncase "$1" in status) printf "Name Status Components\\nda0p5.eli ACTIVE da0p5\\n" ;; init) echo "phrase [$(cat)]" >> "${CALLS}" ;; *) echo "geli $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/geli"
 printf '#!/bin/sh\necho "tunefs $*" >> "${CALLS}"; echo "$3" | sed "s|/dev/||" > "${OWN_DEV}/ufs/$2"\n' > "${T}/bin/tunefs"
 printf '#!/bin/sh\necho "formats $(cat "${OWN_DEV}/${1#/dev/}")" >> "${CALLS}"\n' > "${T}/bin/newfs_msdos"
 printf '#!/bin/sh\nif [ -s "${T_PENDING}" ]; then read -r l p < "${T_PENDING}"; [ ! -s "${OWN_DEV}/$p" ] || exit 0; [ -e "${OWN_DEV}/gpt/$l" ] || echo "$p" > "${OWN_DEV}/gpt/$l"; echo "$p" > "${OWN_DEV}/$p"; : > "${T_PENDING}"; fi\n' > "${T}/bin/sleep"
@@ -136,7 +145,9 @@ assert_eq "what is left in the environment does not count" "done /dev/gpt/efiboo
 _run 'FS_PROFILE=zfs SWAP_ENCRYPTION=1' >/dev/null
 assert_eq "encrypted swap" "/dev/gpt/efiboot0-ID /dev/gpt/swap-ID.eli" "$(_fstab)"
 assert_eq "…the kernel can open it" "1" "$(cat "${T}/boot/loader.conf."* 2>/dev/null | grep -c geom_eli_load)"
-assert_eq "encrypted root: it goes on" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1')"
+printf ' two words ' > "${T}/pass"
+assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
+assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"
 
 echo "=== UFS ==="

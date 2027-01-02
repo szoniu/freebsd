@@ -84,6 +84,7 @@ cleanup() {
     if { true >&4; } 2>/dev/null; then exec 2>&4; exec 4>&-; fi
     remove_bsdinstall_script || true
     remove_geli_passfile || true
+    remove_bsdinstall_tmp || true
     release_probe || true
     remove_resume_copy || true
     remove_dry_run_dir || true

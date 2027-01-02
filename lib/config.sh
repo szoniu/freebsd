@@ -242,6 +242,37 @@ config_diff() {
         <(sort "${file2}" | grep -v '^#' | grep -v '^$') || true
 }
 
+# account_problem <USERNAME|FULLNAME|USER_GROUPS|KEYMAP> <value> — What the new system would
+# not take, or take in another way than it was meant. Prints nothing when it is fine.
+#
+# The medium is the same base system: the accounts and groups that are there already. pw
+# refused an unknown group after the disk had been erased, and again at every "retry". The
+# name of an account that is there was taken, and its password replaced: that of root, too.
+: "${BASE_ETC:=/etc}"
+account_problem() {
+    local group
+    case "$1" in
+        USERNAME)
+            if [[ -e "${BASE_ETC}/master.passwd" ]] && cut -d: -f1 "${BASE_ETC}/passwd" | grep -qxF -- "$2"; then
+                echo "'$2' is an account of the system itself. Choose another name."
+            fi ;;
+        FULLNAME)
+            if [[ "$2" == *:* ]]; then echo "The full name cannot have a colon in it."; fi ;;
+        USER_GROUPS)
+            if [[ ! -e "${BASE_ETC}/master.passwd" ]]; then return 0; fi
+            for group in ${2//,/ }; do
+                if ! cut -d: -f1 "${BASE_ETC}/group" | grep -qxF -- "${group}"; then
+                    echo "There is no group '${group}' on FreeBSD. Usual ones: wheel, operator, video."
+                    return 0
+                fi
+            done ;;
+        KEYMAP)
+            if [[ -n "$2" && -d "${KEYMAP_DIR:-/usr/share/vt/keymaps}" && ! -f "${KEYMAP_DIR:-/usr/share/vt/keymaps}/$2" ]]; then
+                echo "There is no keymap '$2' in ${KEYMAP_DIR:-/usr/share/vt/keymaps}."
+            fi ;;
+    esac
+}
+
 # validate_config — Check configuration consistency before installation
 # Prints error messages to stdout. Returns 0 if valid, 1 if errors found.
 # Non-fatal advisories (e.g. UFS has no boot environments) are emitted with
@@ -344,6 +375,15 @@ validate_config() {
     if [[ -n "${LOCALE:-}" ]] && \
        [[ ! "${LOCALE}" =~ ^[a-z]{2}_[A-Z]{2}\.UTF-8$ ]]; then
         errors+=("LOCALE='${LOCALE}' — must match xx_XX.UTF-8 format")
+    fi
+
+    # --resume has the accounts already, and the name of the user is one of them by then
+    local problem
+    if [[ "${_KEEP_DISK:-0}" != "1" ]]; then
+        for var in USERNAME FULLNAME USER_GROUPS KEYMAP; do
+            problem=$(account_problem "${var}" "${!var:-}")
+            if [[ -n "${problem}" ]]; then errors+=("${var}: ${problem}"); fi
+        done
     fi
 
     # Integer / boolean knobs that flow into the generated bsdinstall script. A

@@ -117,13 +117,14 @@ assert_eq "ZFS script file exists" "true" \
 assert_eq "ZFS script parses with sh -n" "true" \
     "$(sh -n "${BSDINSTALL_SCRIPT}" 2>>"${LOG_FILE}" && echo true || echo false)"
 
-# (2) ZFS preamble knobs + #!/bin/sh split + ROOTPASS_ENC
+# (2) ZFS preamble knobs + #!/bin/sh split
 assert_contains "ZFSBOOT_DISKS present"      "ZFSBOOT_DISKS"      "${BSDINSTALL_SCRIPT}"
 assert_contains "ZFSBOOT_VDEV_TYPE present"  "ZFSBOOT_VDEV_TYPE"  "${BSDINSTALL_SCRIPT}"
 assert_contains "ZFSBOOT_POOL_NAME present"  "ZFSBOOT_POOL_NAME"  "${BSDINSTALL_SCRIPT}"
 assert_contains "ZFSBOOT_DISKS uses target"  'ZFSBOOT_DISKS="nda0"' "${BSDINSTALL_SCRIPT}"
 assert_contains "setup-script #!/bin/sh split" "#!/bin/sh"        "${BSDINSTALL_SCRIPT}"
-assert_contains "ROOTPASS_ENC line present"  "ROOTPASS_ENC"       "${BSDINSTALL_SCRIPT}"
+# A script is never asked for it: one more copy of the hash, for nothing
+assert_not_contains "no ROOTPASS_ENC" "export ROOTPASS_ENC" "${BSDINSTALL_SCRIPT}"
 assert_contains "ZFS swap token (4g) emitted" 'ZFSBOOT_SWAP_SIZE="4g"' "${BSDINSTALL_SCRIPT}"
 
 # (2a) No sysrc call may carry a DOTTED variable name: sysrc(8) validates the
@@ -147,19 +148,16 @@ assert_not_contains "no useradd -p hash in argv" "pw useradd -p" "${BSDINSTALL_S
 # The hash contains '$' and '/'; %q quoting escapes each '$' as '\$' so the sh
 # preamble doesn't interpolate it. That ESCAPED form is exactly the "safely
 # quoted" invariant — a bare '$6$...' in the file would be expanded by sh. It
-# must appear in both ROOTPASS_ENC and the pw line.
+# must appear in the pw line.
 FAKE_HASH_Q='\$6\$abc.def/ghi\$0123456789ABCDEF'
-assert_contains "ROOTPASS_ENC carries escaped hash" "ROOTPASS_ENC=${FAKE_HASH_Q}" "${BSDINSTALL_SCRIPT}"
 assert_contains "pw usermod stdin carries escaped hash" "printf %s ${FAKE_HASH_Q} | pw usermod -n" "${BSDINSTALL_SCRIPT}"
-# (3a) The ROOT hash must ALSO be applied explicitly by the setup script, not just
-# handed to bsdinstall as ROOTPASS_ENC: under nonInteractive=YES on 15.1 that knob
-# was ignored and the installed system ended up with NO root password at all.
+# (3a) The ROOT hash must be applied explicitly by the setup script, not handed to
+# bsdinstall as ROOTPASS_ENC: under nonInteractive=YES on 15.1 that knob was ignored and the installed system ended up with NO root password at all.
 assert_contains "root hash piped to pw -H 0" "| pw usermod -n root -H 0" "${BSDINSTALL_SCRIPT}"
 assert_contains "root pw line carries escaped hash" \
     "printf %s ${FAKE_HASH_Q} | pw usermod -n root -H 0" "${BSDINSTALL_SCRIPT}"
-# Three occurrences now: ROOTPASS_ENC (belt), the explicit root pw line, and the user.
-assert_eq "escaped hash appears at least 3x (ROOTPASS_ENC + root + user)" "true" \
-    "$([[ "$(grep -cF -- "${FAKE_HASH_Q}" "${BSDINSTALL_SCRIPT}" || true)" -ge 3 ]] && echo true || echo false)"
+assert_eq "escaped hash appears twice (root + user)" "true" \
+    "$([[ "$(grep -cF -- "${FAKE_HASH_Q}" "${BSDINSTALL_SCRIPT}" || true)" -eq 2 ]] && echo true || echo false)"
 # And the dangerous UNESCAPED bare hash must NOT appear (would be sh-expanded).
 assert_not_contains "no bare unescaped \$6\$ hash" "${FAKE_HASH}" "${BSDINSTALL_SCRIPT}"
 
@@ -191,8 +189,7 @@ assert_contains "PARTITIONS has efi entry"    "efi"             "${BSDINSTALL_SC
 assert_contains "PARTITIONS has freebsd-ufs"  "freebsd-ufs"     "${BSDINSTALL_SCRIPT}"
 assert_contains "PARTITIONS includes swap (4g)" "4g freebsd-swap" "${BSDINSTALL_SCRIPT}"
 assert_not_contains "no ZFSBOOT_DISKS in UFS"  "ZFSBOOT_DISKS"   "${BSDINSTALL_SCRIPT}"
-# ROOTPASS_ENC + stdin-piped user hash still apply for UFS.
-assert_contains "UFS ROOTPASS_ENC present"     "ROOTPASS_ENC"    "${BSDINSTALL_SCRIPT}"
+# stdin-piped user hash still applies for UFS.
 assert_contains "UFS user hash piped to pw"    "| pw usermod -n" "${BSDINSTALL_SCRIPT}"
 assert_contains "UFS root hash set explicitly" "| pw usermod -n root -H 0" "${BSDINSTALL_SCRIPT}"
 
