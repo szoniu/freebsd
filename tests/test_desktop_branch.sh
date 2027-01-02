@@ -48,6 +48,9 @@ assert_eq "the repository of this FreeBSD is asked" "https://pkg.freebsd.org/Fre
 touch "${T}/offline"; assert_eq "no answer: it does not say that something is missing" "cannot tell" "$(_missing kde ly latest)"; rm "${T}/offline"
 touch "${T}/cut"; assert_eq "half an answer is no answer" "cannot tell" "$(_missing kde ly latest)"; rm "${T}/cut"
 
+cp "${T}/latest" "${T}/kept"; echo '<html>"a"b"c"d</html>' > "${T}/latest"
+assert_eq "something that is no catalogue, with no error: no answer either" "cannot tell" "$(_missing kde ly latest)"; mv "${T}/kept" "${T}/latest"
+
 echo "=== before the disk is erased ==="
 die() { echo "DIED: $*"; exit 1; }
 _check() { ( export DESKTOP_TYPE="$1" DISPLAY_MANAGER="$2" PKG_BRANCH="$3"; desktop_has_to_be_there; echo "goes on with ${PKG_BRANCH}" ) 2>/dev/null || true; }
