@@ -192,7 +192,7 @@ own_zfsboot() {
 	sed -E -e "s/[a-z]+[$]index/&-$OWN_ID/g" \
 	    -e 's/zpool list -Ho name [|] while read /: | while read /' \
 	    -e 's/geli status [|] tail -n [+]2 [|] while read /: | while read /' \
-	    -e 's/^f_dialog_title "[$]msg_zfs_configuration"$/f_show_err() { printf "zfsboot: "; printf -- "$@"; echo; }; f_dialog_input_password() { pw_password=$(cat "$OWN_PASSFILE"); }; &/' \
+	    -e 's/^f_dialog_title "[$]msg_zfs_configuration"$/f_show_err() { printf "zfsboot: "; printf -- "$@"; echo; }; if [ -s "$OWN_PASSFILE" ]; then f_dialog_input_password() { pw_password=$(cat "$OWN_PASSFILE"); }; fi; &/' \
 	    -e '/^[[:space:]]*">>> [$]msg_install"[)]$/,/^[[:space:]]*break # to success/{' -e '/get capacity/!s/continue$/exit 1/' -e '}' \
 	    "$OWN_ZFSBOOT" > "$own" &&
 		OWN_PASSFILE="$OWN_PASSFILE" sh "$own" 2>&1 || own_rc=$?

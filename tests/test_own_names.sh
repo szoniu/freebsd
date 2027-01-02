@@ -147,6 +147,7 @@ assert_eq "encrypted swap" "/dev/gpt/efiboot0-ID /dev/gpt/swap-ID.eli" "$(_fstab
 assert_eq "…the kernel can open it" "1" "$(cat "${T}/boot/loader.conf."* 2>/dev/null | grep -c geom_eli_load)"
 printf ' two words ' > "${T}/pass"
 assert_eq "the zfsboot of 15.1 takes our passphrase; one that asks in another way does not" "yes no" "$(zfsboot_takes_passphrase && echo yes) $(sed "s/f_dialog_input_password$/f_ask_secret/" "${ZFSBOOT_PROG}" > "${T}/other"; ZFSBOOT_PROG="${T}/other" zfsboot_takes_passphrase || echo no)"
+assert_eq "…then the question is its own: ours has nothing to say" "done phrase [typed there]" "$(sed -i.old 's/^f_dialog_input_password() .*/f_dialog_input_password() { pw_password="typed there"; }/' "${ZFSBOOT_PROG}"; _run 'FS_PROFILE=zfs GELI_ROOT=1'; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}") $(grep phrase "${CALLS}")"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"
