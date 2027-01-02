@@ -17,7 +17,7 @@ export LOG_FILE="${T}/test.log" CONFIG_FILE="${T}/config.conf" CHECKPOINT_DIR="$
 export BASE_ETC="${T}/etc" KEYMAP_DIR="${T}/keymaps" CALLS="${T}/calls"
 unset ZFS_POOL_NAME HOSTNAME USERNAME
 # shellcheck disable=SC1090
-for _m in constants logging utils dialog config resume hardware bsdinstall chroot system preset; do source "${LIB_DIR}/${_m}.sh"; done
+for _m in constants logging utils dialog config resume hardware bsdinstall chroot desktop system preset; do source "${LIB_DIR}/${_m}.sh"; done
 # shellcheck disable=SC1090
 for _m in user_config locale_config preset_save progress; do source "${TUI_DIR}/${_m}.sh"; done
 
@@ -68,13 +68,14 @@ assert_eq "on the console; in tmux there; over SSH there is nothing to switch" "
 assert_eq "it could not be switched: known" "fine no fine" "$(_keys 'use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"') $(NO_KEYS=1 _keys 'use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"') $(NO_KEYS=1 _keys 'SSH_CONNECTION=x; use_keymap de.kbd && echo fine > "${CALLS}" || echo no > "${CALLS}"')"
 # ly, the login screen of KDE, leaves out what is not plain ASCII (02.01.2027, FreeBSD 15.2)
 _passwords() { # <display manager> <password of the user, typed first> <typed when it was refused>
-    ( DISPLAY_MANAGER="$1"; export FIRST="$2" SECOND="$3" N="${T}/n-$1-$RANDOM"; : > "${N}"
+    ( DISPLAY_MANAGER="$1" DESKTOP_TYPE=kde; export FIRST="$2" SECOND="$3" N="${T}/n-$1-$RANDOM"; : > "${N}"
       use_keymap() { :; }; generate_password_hash() { echo "hash of $1"; }
       dialog_passwordbox() { case "$2" in *"root password"*) echo toor ;; *) if [[ -s "${N}" ]]; then echo "${SECOND}"; else echo "${FIRST}"; fi ;; esac; }
       dialog_msgbox() { echo "$2" > "${N}"; }; dialog_inputbox() { echo "$3"; }; dialog_radiolist() { echo doas; }
-      screen_user_config >/dev/null 2>&1; echo "${USER_PASSWORD_HASH}|$([[ -s "${N}" ]] && echo told || echo quiet)" )
+      screen_user_config >/dev/null 2>&1; echo "${USER_PASSWORD_HASH}|$(if grep -q 'ASCII' "${N}"; then echo told; elif [[ -s "${N}" ]]; then echo "something else"; else echo quiet; fi)" )
 }
 assert_eq "ly: a password it cannot take is refused, and why is said" "hash of zolwik|told" "$(_passwords ly żółwik zolwik)"
+assert_eq "a preset that names no login screen gets ly with KDE" "hash of zolwik|told" "$(_passwords '' żółwik zolwik)"
 assert_eq "ly: every sign of ASCII is fine" 'hash of a b~!"#$%&/()=?\^`{|}|quiet' "$(_passwords ly 'a b~!"#$%&/()=?\^`{|}' zolwik)"
 assert_eq "SDDM and the console take the letters" "hash of żółwik|quiet" "$(_passwords sddm żółwik zolwik)"
 assert_eq "a preset goes past the screen with the keymap" "kbd de.kbd" "$(_keys 'KEYMAP=de.kbd; dialog_passwordbox() { return 1; }; screen_user_config')"
