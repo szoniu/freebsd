@@ -262,19 +262,28 @@ tests it; `_run_phase` skips a phase whose checkpoint exists. After `mount_targe
   QEMU with a plain qcow2 loses what was written long before, and that looks like a fault of the installer.
 - **Nothing found ends with a message**, not with a new installation: encrypted and closed (GELI: `geli attach`
   first), several with nobody to ask. Rebuilding lost settings from an installed system is not there (freebsd#2).
-- Stopped before the first mount (`bsdinstall` itself), there is nothing on the disk that says so: `--install` again.
+- Stopped before the first mount (`bsdinstall` itself), there is nothing on the disk that says so: `--install` again. Once
+  `bsdinstall` is done its mark is in `/tmp`, and `--install` offers to go on; `--resume` points there.
 - **`freebsd-install-baseline` is made after `forget_progress_on_target`**: a boot environment keeps the system as it is for
   good, the settings with the hashes included.
-- `screen_progress()` without `--resume` still offers to go on when it finds checkpoints in `/tmp`; "No" wipes the disk.
+- `screen_progress()` without `--resume` offers to go on when it finds the mark of `bsdinstall` in `/tmp`; "No" starts over,
+  after `may_be_erased`. The base system keeps the settings it was made with (`_use_base_settings`, `BASE_VARS`), whatever
+  was typed since: another password was in the summary and did not open the system.
+- **Next to an installer that is running nothing starts** (`_other_installer`, in `screen_progress` and `--resume`): a second
+  `--install` found no marks, they are on the target by then, and erased the disk under the first one.
 - `checkpoint_validate` still has Void-era cases (`vmlinuz`, `xbps`) that do not apply to FreeBSD and is not called.
 
 ### `try` and logging
 
 `try "description" cmd args…` wraps every fallible command; on failure it shows a
 retry/shell/continue/log/abort menu (text fallback when `dialog` is missing, e.g. early
-chroot). The whole `screen_progress` run sets `LIVE_OUTPUT=1`, so output streams to the
-terminal via `tee` and the command's **real** exit code is read from `PIPESTATUS[0]` (tee's
-exit must not mask it). Use `einfo/ewarn/eerror/elog`; `die` aborts.
+chroot). `must` is the same without "continue", for a step nothing after it can do without
+(bsdinstall, every mount of the target). Shell and log come back to the menu: running the
+command again is a choice of its own. A phase with a skipped step gets no checkpoint, and
+the last window names the step. Without a terminal it stops instead of asking. The whole
+`screen_progress` run sets `LIVE_OUTPUT=1`, so output streams to the terminal via `tee` and
+the command's **real** exit code is read from `PIPESTATUS[0]` (tee's exit must not mask it).
+Use `einfo/ewarn/eerror/elog`; `die` aborts.
 
 ## FreeBSD-specific patterns (all different from the Linux siblings)
 
@@ -424,8 +433,8 @@ bash tests/test_preset_wizard.sh # preset skip, way back, gum commas, TUI backen
 bash tests/test_bundled_gum.sh   # where gum is run from: new directory in every run, PATH as it was, nothing left
 bash tests/test_refusal.sh       # when nothing may be erased: other disks, the medium, no YES typed
 bash tests/test_own_names.sh     # labels no other disk has: the ESP that is formatted, the fstab
-||||||| 52b3641
 bash tests/test_efi_entry.sh     # the entry in the firmware leads to a file that is there
+bash tests/test_interrupted.sh   # menu after a failure, a second installer, the log, going on in the same session
 bash tests/test_bsdinstall.sh    # bsdinstall script generation (ZFS/UFS/GELI, injection safety)
 bash tests/test_loader_conf.sh   # loader.conf writes (dotted knobs, idempotence, no dotted sysrc)
 bash tests/test_devfs_rules.sh   # devfs.rules ruleset (input/* + backlight/*, one shared section)

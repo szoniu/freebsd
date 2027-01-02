@@ -116,7 +116,7 @@ assert_eq "another disk was chosen since: not into the system on that one" "was 
 
 # The first mount is behind it, and then an error: what is let go on the way out?
 source "${TUI_DIR}/progress.sh"
-assert_eq "the name is known although that phase is skipped" "zroot2" "$( ( _install '1 zroot ada1p3 -' >/dev/null; FS_PROFILE=zfs TARGET_DISK=da0 ZFS_POOL_NAME=zroot _KEEP_DISK=0; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/mount_target"; chmod 700 "${CHECKPOINT_DIR}"
+assert_eq "the name is known although that phase is skipped" "zroot2" "$( ( _install '1 zroot ada1p3 -' >/dev/null; FS_PROFILE=zfs TARGET_DISK=da0 ZFS_POOL_NAME=zroot _KEEP_DISK=0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH='$6$a$b'; touch "${CHECKPOINT_DIR}/bsdinstall" "${CHECKPOINT_DIR}/mount_target"; chmod 700 "${CHECKPOINT_DIR}"
     validate_config() { :; }; dialog_yesno() { return 0; }; _run_phase() { :; }; screen_progress >/dev/null 2>&1; echo "${ZFS_POOL_NAME}" ) )"
 
 echo ""

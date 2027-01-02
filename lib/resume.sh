@@ -56,7 +56,7 @@ make_it_last() {
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then
         zpool sync "${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}" 2>/dev/null || sync
     elif mount -u -o ro "${MOUNTPOINT}" 2>/dev/null; then
-        try "Mounting the new system for writing again" mount -u -o rw "${MOUNTPOINT}"
+        must "Mounting the new system for writing again" mount -u -o rw "${MOUNTPOINT}"
     else
         # Not the other filesystems below it
         find "${MOUNTPOINT}" -xdev \( -type f -o -type d \) -exec fsync {} + || ewarn "Not everything was written to the disk at once"
@@ -170,7 +170,7 @@ restore_state() {
     # The journal left by the damaged database would be applied to the good one. And when
     # there was no database yet, none is what there has to be.
     rm -f "${MOUNTPOINT}/var/db/pkg/local.sqlite"*
-    try "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
+    must "Going back to the state after the last finished phase" tar -C "${MOUNTPOINT}" -xpf "${tar}"
 }
 
 # note_clean_stop — For the exit trap: ended by somebody or by an error, and everything is on
@@ -344,7 +344,7 @@ _other_installer() {
     local pid=""
     if [[ -s "${INSTALLER_PID_FILE}" ]]; then pid=$(<"${INSTALLER_PID_FILE}"); fi
     if [[ "${pid}" =~ ^[0-9]+$ && "${pid}" != "$$" ]] && kill -0 "${pid}" 2>/dev/null &&
-       [[ "$(ps -o command= -p "${pid}" 2>/dev/null)" == *install.sh* ]]; then
+       [[ "$(ps -o command= -p "${pid}" 2>/dev/null)" =~ (^|/)(ba)?sh\ (.*/)?install\.sh(\ |$) ]]; then      # not an editor
         echo "install.sh (${pid}) "
     fi
 }
@@ -424,9 +424,16 @@ _look_closer() {
 # reason when there is nothing to go on with; nothing is changed until it returns.
 resume_interrupted() {
     local entry kind what disk name closed pools mounted
+    # Before its first mount there is nothing at /mnt to know it by
+    mounted=$(_other_installer)
+    if [[ -n "${mounted}" ]]; then die "The installer is still running: ${mounted% }. Go back to it (tmux attach), or end it, and run --resume again. Nothing was changed."; fi
     find_interrupted
 
     if [[ ${#FOUND[@]} -eq 0 ]]; then
+        # Only from the first mount on is it kept on the disk
+        if is_own_dir "${CHECKPOINT_DIR}" && [[ -f "${CHECKPOINT_DIR}/bsdinstall" ]]; then
+            die "The base system was installed in this session, and then never mounted. Go on with ./install.sh --install, and answer Yes to going on where it left off: the disk is not erased then. Nothing was changed."
+        fi
         closed=$(closed_containers | paste -sd' ' -)
         if [[ -n "${closed}" ]]; then
             die "No interrupted installation was found, but these partitions are encrypted and closed: ${closed}. Nothing was changed. Open the right one (geli attach ${closed%% *}) and run --resume again."

@@ -67,7 +67,7 @@ assert_eq "the target is mounted, then an error" "1" "$(_exported)"
 BSDINSTALL_RC=1 _with "${SETTINGS}; bsdinstall_run"
 assert_eq "bsdinstall fails half way: its pool too" "1" "$(_exported)"
 _with "${SETTINGS}
-preflight_checks() { :; }; gpu_install() { exit 1; }; validate_config() { :; }; dialog_yesno() { return 0; }
+preflight_checks() { :; }; _use_base_settings() { :; }; gpu_install() { exit 1; }; validate_config() { :; }; dialog_yesno() { return 0; }
 for cp in preflight bsdinstall mount_target; do checkpoint_set \"\${cp}\"; done
 screen_progress"
 assert_eq "going on in a target mounted by a run that died" "1" "$(_exported)"

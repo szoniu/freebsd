@@ -233,10 +233,17 @@ preflight_checks() {
 run_post_install() {
     einfo "=== Post-installation ==="
     forget_progress_on_target
+    local step without=""
+    for step in "${_SKIPPED_STEPS[@]}"; do without+="  ${step}\n"; done
+    if [[ -n "${without}" ]]; then
+        ewarn "Installed without these steps: ${without//\\n/;}"
+        if [[ "${DRY_RUN}" != "1" ]]; then printf '\nSkipped during the installation, to be done by hand:\n%b' "${without}" >> "${MOUNTPOINT}/root/POST-INSTALL-NOTES.txt" || true; make_it_last; fi
+        without="\n\nThese steps failed and were skipped:\n\n${without}\nThey are in /root/POST-INSTALL-NOTES.txt of the new system."
+    fi
     # After that: it keeps the system as it is now for good, and the progress has the hashes
     create_baseline_be
     chroot_teardown
-    if dialog_yesno "Reboot" "Installation complete. Reboot now?"; then
+    if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && dialog_yesno "Reboot" "Installation complete.${without}\n\nReboot now?"; then
         einfo "Rebooting..."
         if [[ "${DRY_RUN}" != "1" ]]; then reboot; else einfo "[DRY-RUN] Would reboot"; fi
     else

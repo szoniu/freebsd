@@ -69,6 +69,7 @@ Cannot continue."
 
     # Now, not after the whole wizard
     local why; why=$(disk_refusal "${disk}")
+    if [[ -z "${why}" ]]; then why=$(size_refusal "${disk}"); fi
     if [[ -n "${why}" ]]; then
         dialog_msgbox "Not to This Disk" "${why}\n\nNothing was changed." || true
         if [[ "${DRY_RUN:-0}" != "1" ]]; then return "${TUI_BACK}"; fi      # a rehearsal goes on

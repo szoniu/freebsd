@@ -110,6 +110,7 @@ chroot_teardown() {
         # Exported once, it is not ours any more; one still in use is tried again on exit
         if zpool export "${ZFS_POOL_NAME:-${ZFS_POOL_NAME_DEFAULT}}" 2>/dev/null; then _TARGET_MOUNTED=0; fi
     else
-        umount -f "${MOUNTPOINT}" 2>/dev/null || true
+        # Unmounted once, what is there later is somebody else's
+        if ! _mounted_at "${MOUNTPOINT}" || umount -f "${MOUNTPOINT}" 2>/dev/null; then _TARGET_MOUNTED=0; fi
     fi
 }

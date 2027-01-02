@@ -28,7 +28,15 @@ config_save() {
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${new}"
+        echo "# end"
+    } > "${new}" || true
+    # The last line is missing when there was no room for it. Half of the settings do not
+    # replace the whole, and the hashes in them are not left behind.
+    if [[ "$(tail -n 1 "${new}" 2>/dev/null)" != "# end" ]]; then
+        rm -f "${new}"
+        eerror "No room for ${file}"
+        return 1
+    fi
     mv -f "${new}" "${file}"
 
     einfo "Configuration saved to ${file}"
@@ -73,7 +81,8 @@ _config_plain_lines() {
                 _CONFIG_DROPPED+="  ${name:-line ${line_num}}\n"
             fi
         elif [[ "${line}" =~ ${assignment} ]]; then
-            printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+            # Half of the settings are not to pass for all of them
+            printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" || { eerror "No room left in ${TMPDIR:-/tmp}"; return 1; }
         else
             eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it in single quotes, without \$( ) and variables"
             bad=1
@@ -266,6 +275,12 @@ validate_config() {
     # was erased all the same. --resume erases nothing, and may find one of those.
     if [[ "${_KEEP_DISK:-0}" != "1" && -n "${PARTITION_SCHEME:-}" && "${PARTITION_SCHEME}" != "auto" ]]; then
         errors+=("PARTITION_SCHEME='${PARTITION_SCHEME}' — must be auto: this version erases the whole disk, with every system on it")
+    fi
+
+    # One disk, one vdev. With mirror or raidz zfsboot found too few disks, after the wipe.
+    # Nothing reads it with UFS, and --resume makes no pool.
+    if [[ "${_KEEP_DISK:-0}" != "1" && "${FS_PROFILE:-}" == "zfs" && -n "${ZFS_VDEV_TYPE:-}" && "${ZFS_VDEV_TYPE}" != "stripe" ]]; then
+        errors+=("ZFS_VDEV_TYPE='${ZFS_VDEV_TYPE}' — must be stripe: this version installs to one disk")
     fi
 
     # PKG_BRANCH lands INSIDE a heredoc in the generated setup script, which runs

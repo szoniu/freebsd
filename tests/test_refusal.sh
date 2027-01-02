@@ -58,7 +58,7 @@ cat > "${T}/bin/zpool" <<'STUB'
 echo "zpool $*" >> "${CALLS}"
 if [ "$1 $2" = "list -v" ]; then printf "zroot\t19G\n\t/dev/%s\t19G\n" "$(cat "${POOL_ON}")"; fi
 STUB
-# A disk of 100 MiB and a half: zeros, and something in one of its MiB (the file "data")
+# A disk of 20480 MiB and a half: zeros, and something in one of its MiB (the file "data")
 cat > "${T}/bin/dd" <<'STUB'
 #!/bin/sh
 skip=0 count=1
@@ -69,7 +69,7 @@ if [ -s "${D}/${d}/data" ]; then at=$(cat "${D}/${d}/data"); if [ "$at" -ge "$sk
 STUB
 cat > "${T}/bin/geom" <<'STUB'
 #!/bin/sh
-printf "Geom name: %s\n1. Name: %s\n   Mediasize: 105381888 (1.8T)\n   descr: Samsung SSD 990 PRO\n   ident: S-%s\n" "$3" "$3" "$3"
+printf "Geom name: %s\n1. Name: %s\n   Mediasize: ${SIZE:-21475360768} (1.8T)\n   descr: Samsung SSD 990 PRO\n   ident: S-%s\n" "$3" "$3" "$3"
 STUB
 for _cmd in zfs umount swapoff swapinfo geli bsdinstall chroot reboot kenv pciconf; do
     # shellcheck disable=SC2016
@@ -133,7 +133,7 @@ _changed() { grep -cE '^(gpart (destroy|create|add|modify)|zpool (export|labelcl
 echo "=== (a) FreeBSD on another disk ==="
 # The lines own_zfsboot goes by (tests/test_own_names.sh), or a zfsboot without them
 export ZFSBOOT_PROG="${T}/zfsboot"
-_zfsboot() { if [[ "$1" == known ]]; then printf '%s\n' '	"$align_small" efiboot$index efi 260M \' '	efibootpart="/dev/gpt/efiboot$index"' '	"$efibootpart" \' '	zpool list -Ho name | while read z_name; do' '	geli status | tail -n +2 | while read g_name g_status; do'; else echo "# other"; fi > "${ZFSBOOT_PROG}"; }
+_zfsboot() { if [[ "$1" == known ]]; then printf '%s\n' '	"$align_small" efiboot$index efi 260M \' '	efibootpart="/dev/gpt/efiboot$index"' '	"$efibootpart" \' 	'f_dialog_title "$msg_zfs_configuration"' '	">>> $msg_install")' '		break # to success' '	zpool list -Ho name | while read z_name; do' '	geli status | tail -n +2 | while read g_name g_status; do'; else echo "# other"; fi > "${ZFSBOOT_PROG}"; }
 _zfsboot known
 _reset; _medium; _freebsd nda0; _disk nda1
 assert_eq "next to it a new disk gets names of its own: goes on" "erased" "$(_install nda1)"
@@ -205,9 +205,9 @@ unset _ERASE_CONFIRMED
 _reset; _medium; _disk nda0
 assert_eq "an empty disk: no question" "erased 0" "$(ANSWER='' _install nda0) $(grep -c YES "${T}/asked" || true)"
 assert_eq "…unattended as well" "erased" "$(UNATTENDED=1 _install nda0)"
-for _at in 0 99 100; do
+for _at in 0 20479 20480; do
     echo "${_at}" > "${D}/nda0/data"
-    assert_eq "no partitions, but something in MiB ${_at} of 100 and a half (LUKS, LVM; RAID, GELI)" "refused" "$(UNATTENDED=1 _install nda0)"
+    assert_eq "no partitions, but something in MiB ${_at} of 20480 and a half (LUKS, LVM; RAID, GELI)" "refused" "$(UNATTENDED=1 _install nda0)"
 done
 rm "${D}/nda0/data"; touch "${D}/nda0/unreadable"
 assert_eq "a disk that cannot be read is not an empty one" "refused" "$(UNATTENDED=1 _install nda0)"
@@ -216,7 +216,7 @@ assert_eq "a disk that cannot be read is not an empty one" "refused" "$(UNATTEND
 # never mounted, so they go only when the disk may be erased.
 _reset; _medium; _windows nda0
 MARKS='for cp in preflight bsdinstall; do checkpoint_set "${cp}"; done'
-assert_eq "start over, but YES is not typed" "refused preflight bsdinstall" "$(YESNO=1 ANSWER='' _install nda0 "${MARKS}") $(cd "${CHECKPOINT_DIR}" 2>/dev/null && ls -r | paste -sd' ' -)"
+assert_eq "start over, but YES is not typed" "refused bsdinstall" "$(YESNO=1 ANSWER='' _install nda0 "${MARKS}") $(cd "${CHECKPOINT_DIR}" 2>/dev/null && ls -r | paste -sd' ' -)"
 assert_eq "…and with YES: asked once" "erased 1" "$(YESNO=1 ANSWER=YES _install nda0 "${MARKS}") $(grep -c 'Type YES' "${T}/asked" || true)"
 
 echo "=== (d) The medium the installer runs from ==="
@@ -248,13 +248,24 @@ assert_eq "a CD: every disk is on the list" "/dev/da0 /dev/nda0 /dev/nda1 /dev/n
 sed -i.old 's|RELEASE  N/A  cd0|RELEASE  N/A  da0|' "${LABELS}"
 assert_eq "the image of a CD written to a stick: the stick is not" "/dev/nda0 /dev/nda1 /dev/nda10" "$(_list)"
 
+echo "=== Too small for it ==="
+_reset; _medium; _disk nda0
+export SIZE=$(( 12000 * 1048576 ))
+assert_eq "with a swap of 4096 MiB: known before it is erased" "refused 0" "$(_install nda0 'SWAP_TYPE=partition SWAP_SIZE_MIB=4096') $(_changed)"
+assert_eq "…and said how much is missing" "yes" "$(_says '12000 MiB, and 12288 are needed')"
+assert_eq "without a swap it fits" "erased" "$(_install nda0 'SWAP_TYPE=none SWAP_SIZE_MIB=4096')"
+assert_eq "8 GiB are enough, as the first screen says" "erased" "$(SIZE=$(( 8192 * 1048576 )) _install nda0 'SWAP_TYPE=none')"
+SWAP='TARGET_DISK=nda0; ZFS_VDEV_TYPE=stripe; dialog_radiolist() { echo partition; }; dialog_inputbox() { if [[ -e "${T}/again" ]]; then echo 2048; else touch "${T}/again"; echo 4096; fi; }'
+rm -f "${T}/again"; : > "${T}/asked"
+_SMALL_SWAP="${SWAP}"
+
 echo "=== The wizard ==="
 # _screen <function> <commands before> <commands after> — with everybody typing what ANSWER says
 _screen() {
     # shellcheck disable=SC1090,SC2034
     ( export _FREEBSD_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIPT_DIR}/data" COUNTDOWN_DEFAULT=0
       for _m in constants logging utils dialog config resume hardware bsdinstall; do source "${LIB_DIR}/${_m}.sh"; done
-      for _m in disk_select filesystem_select summary progress; do source "${TUI_DIR}/${_m}.sh"; done
+      for _m in disk_select filesystem_select swap_config summary progress; do source "${TUI_DIR}/${_m}.sh"; done
       validate_config() { :; }; sleep() { :; }; dialog_gauge() { cat > /dev/null; }; dialog_yesno() { return 0; }
       dialog_msgbox() { echo "$1|$2" >> "${T}/asked"; }; dialog_inputbox() { echo "${ANSWER:-}"; }
       dialog_menu() { echo "/dev/${CHOICE}"; }; AVAILABLE_DISKS=("${CHOICE}|1T|x|nvme")
@@ -268,6 +279,11 @@ assert_eq "an unknown zfsboot: the disk is taken, UFS may be next" "0 nda1" "$(C
 FS='TARGET_DISK=nda1; dialog_radiolist() { if [[ -e "${T}/again" ]]; then echo ufs; else touch "${T}/again"; echo zfs; fi; }'
 assert_eq "…ZFS is refused where it is chosen, and the question comes again" "0 ufs" "$(rm -f "${T}/again"; CHOICE=nda1 _screen screen_filesystem_select "${FS}" 'echo "${FS_PROFILE:-}"')"
 assert_eq "…with the reason in a window" "yes" "$(grep -q 'nda0.*efiboot0.*Choose UFS' "${T}/asked" && echo yes || echo no)"
+_reset; _medium; _disk nda0; rm -f "${T}/again"; : > "${T}/asked"
+assert_eq "a preset with a large swap: the disk is taken, the swap comes later" "0 nda0" "$(CHOICE=nda0 _screen screen_disk_select 'SWAP_TYPE=partition SWAP_SIZE_MIB=4096' 'echo "${TARGET_DISK:-}"')"
+assert_eq "…there it is too large, and is asked for again" "0 2048" "$(CHOICE=nda0 _screen screen_swap_config "${_SMALL_SWAP}" 'echo "${SWAP_SIZE_MIB:-}"')"
+assert_eq "…and said why" "yes" "$(grep -q '12000 MiB, and 12288' "${T}/asked" && echo yes || echo no)"
+unset SIZE
 _reset; _medium; _windows nda0; _disk nda1
 assert_eq "next to Windows it is taken" "0 nda1" "$(CHOICE=nda1 ANSWER=ERASE _screen screen_disk_select : 'echo "${TARGET_DISK:-}"')"
 _reset; _medium; _freebsd nda0; _disk nda1

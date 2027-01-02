@@ -317,10 +317,10 @@ Instalator rozwijany jest na realnym sprzęcie bootowanym z live memstick. Pętl
 
 Pomoce przy teście:
 
-- **Log:** wszystko dopisywane do **`/tmp/freebsd-installer.log`**. Z drugiej konsoli: `tail -f /tmp/freebsd-installer.log`.
+- **Log:** **`/tmp/freebsd-installer.log`**, a dziennik poprzedniego uruchomienia zostaje w `/tmp/freebsd-installer.log.old`. Z drugiej konsoli: `tail -f /tmp/freebsd-installer.log`.
 - **Wiele TTY:** vt(4) daje `Alt+F1`…`Alt+F8`. Instalator na jednym, debug na drugim (`top`, `tail -f`, ręczny `pkg`).
 - **SSH:** ustaw hasło roota (`passwd`), `service sshd onestart`, potem steruj instalacją zdalnie. Odpalaj w `tmux`, żeby zerwana sesja SSH nie ubiła instalacji.
-- **Menu recovery:** każda komenda owinięta w `try()`, która padnie, otwiera menu **Retry / Shell / Continue / Log / Abort** — zejdź do shella, napraw ręcznie, ponów dokładnie tę komendę.
+- **Menu recovery:** każda komenda owinięta w `try()`, która padnie, otwiera menu **Retry / Shell / Continue / Log / Abort**. Po obejrzeniu dziennika i po wyjściu z shella wracasz do menu, a komenda rusza ponownie dopiero po **Retry** (przy `bsdinstall` to znaczy: dysk jest kasowany jeszcze raz). **Continue** nie ma przy krokach, bez których system nie powstanie. Pominięte kroki wymienia ostatnie okno i `/root/POST-INSTALL-NOTES.txt`.
 
 ## Boot environments ZFS (rollback jako feature)
 
@@ -353,6 +353,7 @@ bash tests/test_resume.sh        # --resume po restarcie
 bash tests/test_validate.sh      # validate_config() — bramka bezpieczeństwa pre-install
 bash tests/test_refusal.sh       # kiedy instalator odmawia, zanim dotknie dysku
 bash tests/test_own_names.sh     # etykiety partycji, których nie ma żaden inny dysk
+bash tests/test_interrupted.sh   # menu błędu, drugi instalator, dziennik, powrót w tej samej sesji
 bash tests/test_bsdinstall.sh    # generacja pliku bsdinstall (preamble + setup script)
 bash tests/shellcheck.sh         # analiza statyczna / lint (potrzebny shellcheck)
 ```

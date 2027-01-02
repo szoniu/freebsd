@@ -393,6 +393,18 @@ disk_refusal() {
     fi
 }
 
+# size_refusal <disk> [MiB of swap] — bsdinstall finds that out as well, once the disk is
+# erased. Without the swap when the disk is chosen: that comes later, and can be made smaller.
+size_refusal() {
+    local size swap="${2:-0}" need
+    size=$(geom disk list "$1" 2>/dev/null | awk '$1 == "Mediasize:" && !n++ { print $2 }' || true)
+    if [[ ! "${swap}" =~ ^[0-9]+$ ]]; then swap=0; fi
+    need=$(( FREEBSD_MIN_SIZE_MIB + swap ))
+    if [[ "${size}" =~ ^[0-9]+$ ]] && (( size / 1048576 < need )); then
+        echo "$1 has $(( size / 1048576 )) MiB, and ${need} are needed (${swap} of them for the swap)."
+    fi
+}
+
 # zfs_refusal <disk> — The same for ZFS. Asked when that is chosen, and before the disk is erased
 #
 # The zfsboot of 15.1 gets labels of our own (own_zfsboot in lib/bsdinstall.sh). One that is

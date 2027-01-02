@@ -148,9 +148,13 @@ zfsboot_takes_names() {
     local line
     [[ -r "${ZFSBOOT_PROG}" ]] || return 1
     for line in 'efiboot\$index efi ' '^[[:space:]]*efibootpart="/dev/gpt/efiboot\$index"$' '^[[:space:]]*"\$efibootpart"' \
+                '^f_dialog_title "\$msg_zfs_configuration"$' '^[[:space:]]*">>> \$msg_install"[)]$' '^[[:space:]]*break # to success' \
                 '^[[:space:]]*zpool list -Ho name [|] while read ' '^[[:space:]]*geli status [|] tail -n [+]2 [|] while read '; do
         if [[ "$(grep -cE "${line}" "${ZFSBOOT_PROG}" || true)" != "1" ]]; then return 1; fi
     done
+    # The part where "continue" becomes the end: from one to the other
+    line=$(awk '/^[[:space:]]*">>> [$]msg_install"[)]$/ { a = NR } /^[[:space:]]*break # to success/ { b = NR } END { print (a < b) }' "${ZFSBOOT_PROG}")
+    if [[ "${line}" != "1" ]]; then return 1; fi
     ! grep -qE '(efi|boot|swap|zfs)([0-9]|[$][{]index[}])' "${ZFSBOOT_PROG}"
 }
 
@@ -186,11 +190,16 @@ bsdinstall() {
 # own_zfsboot - the zfsboot of this system, with a label for every partition that is ours only.
 # And it lets go of nothing by force: it would export every pool and close every encrypted
 # disk of the machine, in the middle of a backup too. Those on our disk are let go already.
+# And it ends when something is wrong. With nobody at its menu it started over, for ever, or
+# waited for a key: the passphrase was not wanted after all, the swap larger than the disk.
 own_zfsboot() {
 	own=$(mktemp "${TMPDIR:-/tmp}/zfsboot.XXXXXX") own_rc=0
 	sed -E -e "s/[a-z]+[$]index/&-$OWN_ID/g" \
 	    -e 's/zpool list -Ho name [|] while read /: | while read /' \
-	    -e 's/geli status [|] tail -n [+]2 [|] while read /: | while read /' "$OWN_ZFSBOOT" > "$own" &&
+	    -e 's/geli status [|] tail -n [+]2 [|] while read /: | while read /' \
+	    -e 's/^f_dialog_title "[$]msg_zfs_configuration"$/f_show_err() { printf "zfsboot: "; printf -- "$@"; echo; }; &/' \
+	    -e '/^[[:space:]]*">>> [$]msg_install"[)]$/,/^[[:space:]]*break # to success/{' -e '/get capacity/!s/continue$/exit 1/' -e '}' \
+	    "$OWN_ZFSBOOT" > "$own" &&
 		sh "$own" 2>&1 || own_rc=$?
 	rm -f "$own"
 	return $own_rc
@@ -272,7 +281,6 @@ STEP
 }
 
 _GELI_PASSFILE=""      # set by this process only
-_has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 
 # _ask_geli_passphrase — For an encrypted UFS; for ZFS zfsboot asks by itself. Asked before
 # the disk is touched, and kept in memory (/tmp of the medium) until the disk is made.
@@ -516,6 +524,79 @@ _note_base_system() {
     local id="-"
     if [[ "${FS_PROFILE:-zfs}" == "zfs" ]]; then id=$(_id_of_pool_on "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME}") || id="-"; fi
     ( umask 077; mkdir -p "${CHECKPOINT_DIR}"; printf '%s %s %s\n' "${TARGET_DISK#/dev/}" "${ZFS_POOL_NAME:--}" "${id}" > "${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" )
+    # Password hashes are in it: 0600, and gone with the marks. Without it the base system is
+    # there all the same, and has to be marked as done.
+    config_save "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" >/dev/null || ewarn "The settings of the base system could not be kept (is /tmp full?)"
+}
+
+# _base_differences — What the base system was made with, where that is not what is set now.
+# For a window; the password hashes are not in it. Fails when it cannot be read.
+_BASE_SETTINGS="base-settings"
+_base_differences() (
+    declare -A typed=()
+    for var in "${BASE_VARS[@]}"; do typed["${var}"]="${!var:-}"; done
+    # What was not set then is not in the file. Left as it is now, the installer would say
+    # that the disk is encrypted, and it is not.
+    unset "${BASE_VARS[@]}"
+    config_load "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" >/dev/null 2>&1 || exit 1
+    for var in "${BASE_VARS[@]}"; do
+        if [[ "${!var:-}" == "${typed[${var}]}" ]]; then continue; fi
+        case "${var}" in
+            ROOT_PASSWORD_HASH) printf '%s' "  the password of root: the first one\\n" ;;
+            USER_PASSWORD_HASH) printf '%s' "  the password of the user: the first one\\n" ;;
+            *)                  printf '%s' "  ${var}: ${!var:-not set}\\n" ;;
+        esac
+    done
+)
+
+# _base_system_fits — On this disk, and made with the settings of now?
+_base_system_fits() {
+    local disk
+    read -r disk _ < "${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" 2>/dev/null || return 1
+    [[ "${disk}" == "${TARGET_DISK#/dev/}" && -s "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" ]] || return 1
+    local changed; changed=$(_base_differences) || return 1
+    [[ -z "${changed}" ]]
+}
+
+# _use_base_settings — The base system is there, made with the settings of then. Other ones
+# typed since would be in the summary and nowhere else: another password, that does not open
+# the system, or UFS, and the phases write to the medium for want of a partition.
+_use_base_settings() {
+    local var changed
+    if [[ "${_KEEP_DISK}" == "1" ]]; then return 0; fi
+    # Made by an older version, or there was no room for them
+    if [[ ! -s "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" ]]; then
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The First Settings Are Not Known" \
+            "The base system on ${TARGET_DISK} is there already, and nothing says with which settings it was made: the passwords and the encryption may be others than those of now.\n\nGo on with it?"; then
+            die "Nothing says with which settings the base system on ${TARGET_DISK} was made. Nothing was changed. Start over: answer No to going on where it left off, or add --erase ${TARGET_DISK}."
+        fi
+        return 0
+    fi
+    changed=$(_base_differences) || die "The settings of the base system cannot be read. Nothing was changed. Start again and answer No to going on where it left off."
+    if [[ -n "${changed}" ]]; then
+        # One of them can be the encryption: not without somebody who has read it
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+            die "The base system on ${TARGET_DISK} was made with other settings than those of now, and it keeps them: ${changed//\\n/;} Nothing was changed. Use those, or add --erase ${TARGET_DISK} to start over."
+        fi
+        ewarn "The base system was made with other settings than those of now, and it keeps them: ${changed//\\n/;}"
+        if ! dialog_yesno "The First Settings Count" \
+            "The base system on ${TARGET_DISK} is there already. It was made with these settings, not with those of now:\n\n${changed}\nGo on with them? To use the new ones, start again and answer No to going on where it left off."; then
+            die "Not gone on. Nothing was changed."
+        fi
+    fi
+    # Its settings, and of the others those of now
+    local -A typed=()
+    for var in "${CONFIG_VARS[@]}"; do if [[ -n "${!var+x}" ]]; then typed["${var}"]="${!var}"; fi; done
+    unset "${CONFIG_VARS[@]}"
+    config_load "${CHECKPOINT_DIR}/${_BASE_SETTINGS}" || die "The settings of the base system cannot be read. Nothing was changed."
+    for var in "${CONFIG_VARS[@]}"; do
+        if [[ " ${BASE_VARS[*]} " != *" ${var} "* ]]; then
+            unset "${var}"
+            if [[ -n "${typed[${var}]+x}" ]]; then printf -v "${var}" '%s' "${typed[${var}]}"; fi
+        fi
+        # shellcheck disable=SC2163  # the variable of that name
+        if [[ -n "${!var+x}" ]]; then export "${var}"; fi
+    done
 }
 _use_base_system() {
     local note="${CHECKPOINT_DIR}/${_BASE_SYSTEM_NOTE}" disk pool id
@@ -596,7 +677,7 @@ bsdinstall_run() {
         cat "${BSDINSTALL_SCRIPT}" >&2 || true
         return 0
     fi
-    try "Running bsdinstall (base system + bootloader + users)" _bsdinstall_on_a_free_disk
+    must "Running bsdinstall (base system + bootloader + users)" _bsdinstall_on_a_free_disk
     # Not at the end only: with the terminal gone (a lost SSH connection) the exit trap may
     # never run, and the file has the password hashes in it
     remove_bsdinstall_script
@@ -620,6 +701,33 @@ _target_is_free_or() {
     if [[ -n "${source}" && "${source}" != $1 ]]; then
         die "${source} is mounted at ${MOUNTPOINT}, and it is not the new system. Unmount it and run the installer again. Nothing was changed."
     fi
+}
+
+# _go_on_in_the_clear <where> — Encryption is wanted, and the base system there has none
+_go_on_in_the_clear() {
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The Disk Is NOT Encrypted" "The settings ask for an encrypted disk, and the base system on $1 is NOT encrypted. That cannot be changed later, only by installing again.\n\nGo on without encryption?"; then
+        die "The disk is NOT encrypted, although the settings ask for it. Install again, or set GELI_ROOT=0. Nothing was changed."
+    fi
+    GELI_ROOT=0; export GELI_ROOT
+}
+
+# Somebody may have done it by hand in the shell of the menu: then "retry" has to be content
+# _import_pool <name> <number>
+_import_pool() {
+    if [[ "$(zpool get -H -o value guid "$1" 2>/dev/null || true)" == "$2" ]]; then
+        if [[ "$(zpool get -H -o value altroot "$1" 2>/dev/null || true)" == "${MOUNTPOINT}" ]]; then return 0; fi
+        # Without it the new system would be mounted over the one that runs
+        zpool export "$1" || return 1
+    fi
+    zpool import -f -N -R "${MOUNTPOINT}" "$2"
+}
+# _mount_unless_there <dataset or device> <command...>
+_mount_unless_there() {
+    local what="$1" there; shift
+    there=$(_source_of "${MOUNTPOINT}")
+    if [[ "${there}" == /dev/* ]]; then there="/dev/$(_real_part "${there}")"; fi
+    if [[ "${there}" == "${what}" ]]; then return 0; fi
+    "$@"
 }
 
 # bsdinstall_mount_target — re-import/re-mount the freshly installed system at
@@ -649,9 +757,12 @@ bsdinstall_mount_target() {
             # -N: import WITHOUT auto-mounting so we can mount the root boot
             # environment FIRST; otherwise the child datasets (canmount=on) mount
             # onto an empty ${MOUNTPOINT} and shadow the root once it appears.
-            try "Importing ZFS pool ${pool}" zpool import -f -N -R "${MOUNTPOINT}" "${id}"
+            must "Importing ZFS pool ${pool}" _import_pool "${pool}" "${id}"
             # Only now: on the way out whatever is ours gets exported, by its name
             _TARGET_MOUNTED=1
+        fi
+        if [[ "${GELI_ROOT:-0}" == "1" ]] && ! zpool list -v -H -P "${pool}" 2>/dev/null | grep -q '/dev/[^[:space:]]*[.]eli'; then
+            _go_on_in_the_clear "pool ${pool}"
         fi
         # The root filesystem lives in the ACTIVE boot environment (e.g.
         # ${pool}/ROOT/default), which has canmount=noauto — neither `zpool
@@ -661,7 +772,7 @@ bsdinstall_mount_target() {
         local be
         be="$(zpool get -H -o value bootfs "${pool}" 2>/dev/null || true)"
         if [[ -n "${be}" && "${be}" != "-" ]] && ! mount | grep -q " on ${MOUNTPOINT} (zfs"; then
-            try "Mounting boot environment ${be}" zfs mount "${be}"
+            must "Mounting boot environment ${be}" _mount_unless_there "${be}" zfs mount "${be}"
         fi
         zfs mount -a 2>/dev/null || true
         # Also mount the ESP: the finalize phase re-pins the EFI boot entry and
@@ -685,10 +796,7 @@ bsdinstall_mount_target() {
             elif [[ "${GELI_ROOT:-0}" == "1" ]]; then
                 # Asked for with a version before 31.12.2026, which did not do it, or asked for
                 # after the disk was made
-                if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! dialog_yesno "The Disk Is NOT Encrypted" "The settings ask for an encrypted disk, and the base system on ${root_part} is NOT encrypted. That cannot be changed later, only by installing again.\n\nGo on without encryption?"; then
-                    die "The disk is NOT encrypted, although the settings ask for it. Install again, or set GELI_ROOT=0. Nothing was changed."
-                fi
-                GELI_ROOT=0; export GELI_ROOT
+                _go_on_in_the_clear "${root_part}"
             fi
         fi
         _target_is_free_or "/dev/${root_part:-none}"
@@ -696,11 +804,11 @@ bsdinstall_mount_target() {
         if [[ -n "${root_part}" ]] && ! _mounted_at "${MOUNTPOINT}"; then
             # After a power cut it is not clean, and would not be mounted for writing. -f,
             # because going by its journal alone left files longer than their data
-            if [[ "${_KEEP_DISK}" == "1" ]]; then try "Checking the filesystem on /dev/${root_part}" fsck_ufs -f -y "/dev/${root_part}"; fi
-            try "Mounting UFS root /dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
+            if [[ "${_KEEP_DISK}" == "1" ]]; then must "Checking the filesystem on /dev/${root_part}" _mount_unless_there "/dev/${root_part}" fsck_ufs -f -y "/dev/${root_part}"; fi
+            must "Mounting UFS root /dev/${root_part}" _mount_unless_there "/dev/${root_part}" mount "/dev/${root_part}" "${MOUNTPOINT}"
         elif [[ "${_KEEP_DISK}" == "1" ]]; then
             # Killed in the middle of make_it_last it stayed read-only
-            try "Mounting the new system for writing" mount -u -o rw "${MOUNTPOINT}"
+            must "Mounting the new system for writing" mount -u -o rw "${MOUNTPOINT}"
         fi
         esp_part="$(_resolve_part_by_type efi)"
         if [[ -n "${esp_part}" ]] && ! _mounted_at "${MOUNTPOINT}/boot/efi"; then

@@ -15,9 +15,14 @@ _run_phase() {
     fi
     einfo ""
     einfo "=== Phase: ${desc} ==="
+    local skipped=${#_SKIPPED_STEPS[@]}
     maybe_exec "before_${cp}"
     "$@"
     maybe_exec "after_${cp}"
+    if [[ ${#_SKIPPED_STEPS[@]} -gt ${skipped} ]]; then
+        ewarn "Not marked as done, a step was skipped: ${desc}. After an interruption --resume does this phase again."
+        return 0
+    fi
     checkpoint_set "${cp}"
 }
 
@@ -37,6 +42,7 @@ may_be_erased() {
     local why answer
     why=$(disk_refusal "${TARGET_DISK}")
     if [[ -z "${why}" && "${FS_PROFILE:-zfs}" == "zfs" ]]; then why=$(zfs_refusal "${TARGET_DISK}"); fi
+    if [[ -z "${why}" ]]; then why=$(size_refusal "${TARGET_DISK}" "$([[ "${SWAP_TYPE:-none}" != "partition" ]] || echo "${SWAP_SIZE_MIB:-0}")"); fi
     if [[ -n "${why}" ]]; then die "${why} Nothing was changed."; fi
     # --install has no wizard, and the name in its file can belong to another disk by now
     if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] || disk_is_blank "${TARGET_DISK}"; then return 0; fi
@@ -53,9 +59,14 @@ may_be_erased() {
 # it so a reformat clears them automatically.
 _phase_mount_target() {
     bsdinstall_mount_target
+    _target_is_there || die "The new system is not mounted at ${MOUNTPOINT}, and nothing is written there. Mount it by hand to see why, or start over with --install."
     restore_state
     save_progress_on_target
 }
+
+# _target_is_there — Every phase from here on writes to MOUNTPOINT. On the medium that is a
+# directory like any other, and the hashes and the marks ended up there.
+_target_is_there() { [[ "${DRY_RUN:-0}" == "1" ]] || { _mounted_at "${MOUNTPOINT}" && [[ -x "${MOUNTPOINT}/bin/sh" ]]; }; }
 
 # screen_progress — run all install phases.
 screen_progress() {
@@ -76,7 +87,13 @@ screen_progress() {
         die "Invalid configuration — aborting before any destructive operation"
     fi
 
-    # For a --resume next to this one. Without it only the open files give this one away.
+    # Lost the connection, and the first one goes on in tmux: this one would erase the disk
+    # under it
+    local other; other=$(_other_installer)
+    if [[ "${DRY_RUN:-0}" != "1" && -n "${other}" ]]; then
+        die "Another installer is running: ${other% }. Go back to it (tmux attach), or end it first. Nothing was changed."
+    fi
+    # For the one after this. Without it only the open files give this one away.
     if [[ "${DRY_RUN:-0}" != "1" ]]; then echo "$$" 2>/dev/null > "${INSTALLER_PID_FILE}" || true; fi
 
     # Phases that are "done" are skipped, so nobody else may say which
@@ -85,6 +102,9 @@ screen_progress() {
         rm -rf "${CHECKPOINT_DIR}"
     fi
 
+    # The network may be gone since
+    rm -f "${CHECKPOINT_DIR}/preflight"
+
     # Within-session resume: offer to continue if any checkpoint exists.
     local completed=0 cp
     for cp in "${CHECKPOINTS[@]}"; do
@@ -92,10 +112,17 @@ screen_progress() {
     done
     if (( completed > 0 )) && [[ "${_KEEP_DISK}" != "1" ]]; then
         local rc=0
-        dialog_yesno "Resume installation" \
-            "Found ${completed} completed phase(s) from a previous run.\n\nResume from where it left off? (Choosing No clears progress and starts over — the disk will be wiped again.)" || rc=$?
+        # Nobody to ask: going on erases nothing. Only when that is not what is wanted now, and
+        # --erase says that the disk may go, it starts over.
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+            if [[ "${_ERASE_CONFIRMED}" == "${TARGET_DISK}" ]] && ! _base_system_fits; then rc=1; fi
+        else
+            dialog_yesno "Resume installation" \
+                "The base system was installed by a run before this one, in this session.\n\nGo on where it left off? The disk is not erased then. (No starts over: the disk is erased and everything is installed again.)" || rc=$?
+        fi
         case "${rc}" in
-            0) einfo "Resuming — ${completed} phase(s) already done" ;;
+            0) einfo "Resuming — ${completed} phase(s) already done"
+               if checkpoint_reached "bsdinstall"; then _use_base_system; _use_base_settings; fi ;;
             # First the question, or a "no" to it loses what is done: these marks are all
             # there is until the new system has been mounted
             1) may_be_erased
