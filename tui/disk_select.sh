@@ -11,30 +11,9 @@
 # Dual-boot (shrink an existing OS, reuse the ESP) is a documented TODO — the
 # Linux family ships an sfdisk-based shrink wizard, but FreeBSD has no in-base
 # online shrinker for NTFS/ext4 and gpart's whole-disk wipe is the only safe
-# v0.1 path. We therefore force PARTITION_SCHEME=auto and gate the destructive
-# choice behind a typed ERASE confirmation whenever any OS is detected.
+# v0.1 path. We therefore force PARTITION_SCHEME=auto, and a disk that is not
+# empty is taken only when ERASE is typed, with what is on it in the window.
 source "${LIB_DIR}/protection.sh"
-
-# _disk_holds_detected_os — does the chosen bare disk own any partition that
-# detect_installed_oses() flagged? DETECTED_OSES keys are partition devices in
-# /dev/<prov> form (gpart providers: nda0p1, ada0s2, ...). A partition belongs
-# to disk <d> when its name is "<d>p<N>" or "<d>s<N>". Echoes the first matched
-# "OS-name @ /dev/part" line; empty output => no OS on this disk.
-_disk_holds_detected_os() {
-    local disk="$1" part osname
-    for part in "${!DETECTED_OSES[@]}"; do
-        # strip /dev/, then require the disk base followed by a p<N>/s<N> suffix
-        local prov="${part#/dev/}"
-        case "${prov}" in
-            "${disk}"p[0-9]*|"${disk}"s[0-9]*)
-                osname="${DETECTED_OSES[${part}]}"
-                echo "${osname} @ ${part}"
-                return 0
-                ;;
-        esac
-    done
-    return 0
-}
 
 screen_disk_select() {
     # --- Build the target-disk menu (PAIRS) from hardware detection ----------
@@ -79,73 +58,29 @@ Cannot continue."
     PARTITION_SCHEME="auto"
     export PARTITION_SCHEME
 
-    # --- ERASE gate when this disk (or any disk) holds a detected OS ----------
-    # Require a typed ERASE if EITHER the global OS scan found anything, OR the
-    # chosen disk specifically owns a flagged partition. detect_installed_oses
-    # also seeds DETECTED_OSES_SERIALIZED, so honor a non-empty serialized map
-    # even if the live assoc array was not repopulated (e.g. preset reload).
-    local os_on_disk=""
-    if [[ -v DETECTED_OSES && ${#DETECTED_OSES[@]} -gt 0 ]]; then
-        os_on_disk=$(_disk_holds_detected_os "${disk}")
-    fi
+    # --- What would be lost ---------------------------------------------------
+    # By the disk itself: an empty one needs no typing because Windows is on another, and
+    # there is more than the systems detect_installed_oses has a name for.
+    local part others="" confirm
+    for part in "${!DETECTED_OSES[@]}"; do
+        if [[ "$(_whole_disk "${part#/dev/}")" != "${disk}" ]]; then others+="  ${part}: ${DETECTED_OSES[${part}]}\n"; fi
+    done
+    if [[ -n "${others}" ]]; then others="\n\nOn other disks, not touched:\n${others}"; fi
 
-    local oses_present=0
-    if [[ -n "${os_on_disk}" ]]; then
-        oses_present=1
-    elif [[ -n "${DETECTED_OSES_SERIALIZED:-}" ]]; then
-        oses_present=1
-    elif [[ -v DETECTED_OSES && ${#DETECTED_OSES[@]} -gt 0 ]]; then
-        oses_present=1
-    fi
-
-    if [[ "${oses_present}" == "1" ]]; then
-        # Build a human-readable list of what dies (best-effort).
-        local os_list=""
-        if [[ -v DETECTED_OSES && ${#DETECTED_OSES[@]} -gt 0 ]]; then
-            local p
-            for p in "${!DETECTED_OSES[@]}"; do
-                os_list+="  ${p}: ${DETECTED_OSES[${p}]}\n"
-            done
-        elif [[ -n "${DETECTED_OSES_SERIALIZED:-}" ]]; then
-            local IFS='|' entry part name
-            for entry in ${DETECTED_OSES_SERIALIZED}; do
-                part="${entry%%=*}"; name="${entry#*=}"
-                [[ -z "${part}" || -z "${name}" ]] && continue
-                os_list+="  ${part}: ${name}\n"
-            done
-        fi
-
-        local pointed=""
-        [[ -n "${os_on_disk}" ]] && pointed="\nThe selected disk holds: ${os_on_disk}\n"
-
-        dialog_msgbox "WARNING: Existing OS Detected" \
-            "!!! DANGER !!!\n\n\
-Auto-partitioning will WIPE THE ENTIRE DISK /dev/${disk} and\n\
-PERMANENTLY DESTROY every operating system and all data on it.\n\
-${pointed}\n\
-Detected operating systems on this machine:\n\
-${os_list}\n\
-v0.1 does NOT support dual-boot (shrink/ESP reuse is a TODO).\n\
-Whole-disk install is the only option.\n\n\
-Type ERASE in the next dialog to confirm the wipe." || true
-
-        local confirm
+    if disk_is_blank "${disk}"; then
+        dialog_yesno "Empty Disk" \
+            "$(disk_description "${disk}")\n\nThe installer takes the whole disk. Use this one?${others}" \
+            || return "${TUI_BACK}"
+    else
+        dialog_msgbox "WARNING: This Disk Is Not Empty" \
+            "$(disk_description "${disk}")\n\nAll of it will be erased. The installer takes the whole disk, next to another system on the same disk it cannot install.${others}\n\nType ERASE in the next window if this is the disk." \
+            || return "${TUI_BACK}"
         confirm=$(dialog_inputbox "Confirm Wipe" \
-            "Type ERASE to confirm destruction of ALL data on /dev/${disk}:" \
-            "") || return "${TUI_BACK}"
-
-        # Cancel/empty/anything-but-ERASE -> abort the choice, go back.
+            "Type ERASE if everything on /dev/${disk} may go:" "") || return "${TUI_BACK}"
         if [[ "${confirm}" != "ERASE" ]]; then
-            dialog_msgbox "Cancelled" \
-                "Wipe not confirmed. You typed: '${confirm}'\n\n\
-Returning to disk selection." || true
+            dialog_msgbox "Cancelled" "ERASE was not typed. Nothing was changed." || true
             return "${TUI_BACK}"
         fi
-    else
-        # No OS detected: still a destructive whole-disk operation — confirm.
-        dialog_yesno "WARNING: Data Destruction" \
-            "Auto-partitioning will DESTROY ALL DATA on:\n\n  /dev/${disk}\n\nAre you sure?" \
-            || return "${TUI_BACK}"
     fi
 
     TARGET_DISK="${disk}"

@@ -456,7 +456,51 @@ disk_description() {
         if [[ -z "${part}" || "${seen}" == *" ${part} "* ]]; then continue; fi
         seen+="${part} " parts+="  ${part}  ${type}  ${size}\\n"
     done <<< "$(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3, $4, $NF }')"
-    printf '%s' "${parts:-  no partitions\\n}"
+    if [[ -z "${parts}" ]]; then
+        parts="  no partitions"
+        if ! disk_is_blank "$1"; then parts+=", but it is not empty$(_content_without_partitions "$1")"; fi
+        parts+="\\n"
+    fi
+    printf '%s%s' "${parts}" "$(_zfs_and_in_use "$1")"
+}
+
+# _content_without_partitions <disk> — " (ufs)", or nothing when nobody knows
+_content_without_partitions() {
+    local kind
+    kind=$(fstyp "/dev/$1" 2>/dev/null) || kind=""
+    if [[ -z "${kind}" ]]; then
+        case "$(dd if="/dev/$1" bs=1048576 count=1 2>/dev/null | head -c 1024 | LC_ALL=C tr -cd '[:print:]')" in
+            LUKS*)      kind="Linux, encrypted with LUKS" ;;
+            *LABELONE*) kind="Linux LVM" ;;
+        esac
+    fi
+    if [[ -n "${kind}" ]]; then printf ' (%s)' "${kind}"; fi
+}
+
+# _zfs_and_in_use <disk> — What the table of partitions does not say: a pool that has more
+# disks than this one and is lost without it, and what is open right now. For a window.
+_zfs_and_in_use() {
+    local TARGET_DISK="$1" part label pool others seen=" " text=""      # the functions below go by TARGET_DISK
+    for part in "$1" $(_tables_on "$1" -p | awk '$1 != "=>" && $3 != "-" && NF >= 4 { print $3 }'); do
+        part=$(_real_part "${part}")
+        if [[ -z "${part}" ]]; then continue; fi
+        if [[ -e "${ELI_DIR}/${part}.eli" ]]; then part+=".eli"; text+="\\nIn use right now: the encrypted ${part%.eli} is open"; fi
+        label=$(zdb -l "/dev/${part}" 2>/dev/null) || continue
+        pool=$(awk -F"'" '$1 ~ /^ *name: $/ { print $2; exit }' <<< "${label}")
+        if [[ -z "${pool}" || "${seen}" == *" ${pool} "* ]]; then continue; fi
+        seen+="${pool} "
+        others=$(awk -F"'" '$1 ~ /^ *path: $/ { print $2 }' <<< "${label}")
+        if [[ "$(grep -c . <<< "${others}")" -gt 1 || "$(awk '$1 == "vdev_children:" { print $2; exit }' <<< "${label}")" -gt 1 ]]; then
+            text+="\\nThe ZFS pool ${pool} is on more disks than this one, and may be lost without it: $(paste -sd' ' - <<< "${others}")"
+        fi
+    done
+    for pool in $(zpool list -H -o name 2>/dev/null || true); do
+        if _pool_uses_target "${pool}"; then text+="\\nIn use right now: the ZFS pool ${pool}"; fi
+    done
+    while read -r part label; do
+        if [[ "${part}" == /dev/* ]] && _is_on_target "${part}"; then text+="\\nIn use right now: ${part} is mounted at ${label}"; fi
+    done <<< "$(mount -p 2>/dev/null | awk '{ print $1, $2 }')"
+    if [[ -n "${text}" ]]; then printf '%s\\n' "${text}"; fi
 }
 
 # detect_disks — populate AVAILABLE_DISKS: "device|size|model|transport"
@@ -496,11 +540,13 @@ detect_disks() {
 
 # get_disk_list_for_dialog — emit tag/description pairs for dialog_menu
 get_disk_list_for_dialog() {
-    local entry name size model tran
+    local entry name size model tran serial
     for entry in "${AVAILABLE_DISKS[@]}"; do
         IFS='|' read -r name size model tran <<< "${entry}"
+        serial=$(geom disk list "${name}" 2>/dev/null | sed -n 's/^[[:space:]]*ident:[[:space:]]*//p' | head -1) || serial=""
         echo "/dev/${name}"
-        echo "${size} ${model} (${tran})"
+        # Two of the same model differ in nothing else
+        echo "${size} ${model} (${tran})${serial:+  ${serial}}"
     done
 }
 
@@ -549,7 +595,16 @@ detect_installed_oses() {
                 ms-basic-data)
                     [[ "${WINDOWS_DETECTED:-0}" == "1" ]] && DETECTED_OSES["/dev/${prov}"]="Windows (data)" ;;
                 ms-recovery)   DETECTED_OSES["/dev/${prov}"]="Windows (recovery)" ;;
-                linux-data)    DETECTED_OSES["/dev/${prov}"]="Linux"; LINUX_DETECTED=1 ;;
+                ntfs)          DETECTED_OSES["/dev/${prov}"]="Windows (NTFS)" ;;
+                # The second one: a root file system as systemd names it, with its architecture
+                linux-data|'!4f68bce3-e8cd-4db1-96e7-fbcaf984b709')
+                               DETECTED_OSES["/dev/${prov}"]="Linux"; LINUX_DETECTED=1 ;;
+                linux-lvm)     DETECTED_OSES["/dev/${prov}"]="Linux (LVM)"; LINUX_DETECTED=1 ;;
+                linux-raid)    DETECTED_OSES["/dev/${prov}"]="Linux (RAID)"; LINUX_DETECTED=1 ;;
+                '!ca7d7ccb-63ed-4c53-861c-1742536059cc')
+                               DETECTED_OSES["/dev/${prov}"]="Linux (encrypted)"; LINUX_DETECTED=1 ;;
+                apple-apfs|apple-hfs)
+                               DETECTED_OSES["/dev/${prov}"]="macOS" ;;
                 linux-swap)    DETECTED_OSES["/dev/${prov}"]="Linux (swap)" ;;
                 freebsd-zfs|freebsd-ufs|freebsd-boot)
                     DETECTED_OSES["/dev/${prov}"]="FreeBSD" ;;
