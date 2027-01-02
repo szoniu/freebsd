@@ -97,6 +97,7 @@ case "$1" in
     add) for d; do :; done; n=1; while [ -e "${OWN_DEV}/${d}p$n" ]; do n=$((n + 1)); done; echo "${d}p$n" > "${OWN_DEV}/${d}p$n"; _label "$3" "${d}p$n" ;;
     # The new name is there once the partition has been opened and closed
     modify) echo "$5 ${6}p$3" > "${T_PENDING}" ;;
+    show) printf '=>      40  41942960  da1  GPT  (20G)\n        40      1024    1  %s  (512K)\n      1064   2097152    2  freebsd-swap  (1.0G)\n' "$([ -n "${NO_BOOT_PART:-}" ] && echo efi || echo freebsd-boot)" ;;
 esac
 SH
 printf '#!/bin/sh\ncase "$1" in list) echo tank ;; *) echo "zpool $*" >> "${CALLS}" ;; esac\n' > "${T}/bin/zpool"
@@ -148,6 +149,11 @@ assert_eq "…the kernel can open it" "1" "$(cat "${T}/boot/loader.conf."* 2>/de
 printf ' two words ' > "${T}/pass"
 assert_eq "the zfsboot of 15.1 takes our passphrase; one that asks in another way does not" "yes no" "$(zfsboot_takes_passphrase && echo yes) $(sed "s/f_dialog_input_password$/f_ask_secret/" "${ZFSBOOT_PROG}" > "${T}/other"; ZFSBOOT_PROG="${T}/other" zfsboot_takes_passphrase || echo no)"
 assert_eq "…then the question is its own: ours has nothing to say" "done phrase [typed there]" "$(sed -i.old 's/^f_dialog_input_password() .*/f_dialog_input_password() { pw_password="typed there"; }/' "${ZFSBOOT_PROG}"; _run 'FS_PROFILE=zfs GELI_ROOT=1'; mv "${ZFSBOOT_PROG}.old" "${ZFSBOOT_PROG}") $(grep phrase "${CALLS}")"
+# partedit writes it only on a medium that was started in BIOS mode: made on one with UEFI, that system did not start
+_code() { grep bootcode "${CALLS}" | paste -sd'|' -; }
+assert_eq "UFS for BIOS: with the boot code, whatever the medium was started with" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1" "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS') $(_code)"
+assert_eq "…for both as well; for UEFI alone there is none" "done gpart bootcode -b /boot/pmbr -p /boot/gptboot -i 1 da1|done " "$(_run 'FS_PROFILE=ufs BOOT_TYPE=BIOS+UEFI') $(_code)|$(_run 'FS_PROFILE=ufs BOOT_TYPE=UEFI') $(_code)"
+assert_eq "…nowhere to put it: stops" "stopped" "$(NO_BOOT_PART=1 _run 'FS_PROFILE=ufs BOOT_TYPE=BIOS')"
 assert_eq "encrypted root: it goes on, and waits for nobody" "done" "$(_run 'FS_PROFILE=zfs GELI_ROOT=1 _GELI_PASSFILE="${T}/pass"')"
 assert_eq "…with the passphrase that was typed for us, spaces and all" "phrase [ two words ]" "$(grep phrase "${CALLS}")"
 assert_eq "next to an encrypted root the swap is never in the clear" "/dev/gpt/swap-ID.eli" "$(_fstab | cut -d' ' -f2)"

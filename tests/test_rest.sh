@@ -78,6 +78,12 @@ assert_eq "…with an entry getty can read" "Ly|Ly Display Manager:\\ 	:lo=/usr/
 assert_eq "…and it says that" "1" "$(grep -c 'wired on ttyv1 (fallback' <<< "${_said}")"
 _in "${T}/r" _system_pkg_clean >/dev/null
 assert_eq "what was downloaded to install the system does not stay in it" "gone" "$([[ -e "${T}/r/usr/freebsd-dist" ]] && echo there || echo gone)"
+# _gpd <rotation> — what is in the home directories of the next users after it
+_gpd() { ( USERNAME="" PANEL_ROTATION="$1" R="${T}/g"; rm -rf "${R}"; mkdir -p "${R}/etc" "${R}/usr/local/etc"; try() { shift; "$@"; }; _quirk_note_append() { cat > "${R}/note"; }; chroot_sh() { sh -c "$(/bin/sed "s|/etc/skel|${R}/etc/skel|g; s|/usr/local/etc/X11|${R}/usr/local/etc/X11|g" <<< "$1")"; }; _quirk_gpd_rotation; _quirk_gpd_rotation ) >/dev/null 2>&1; }
+_gpd 270; _skel="${T}/g/etc/skel/.config"
+assert_eq "sway on a turned screen has its key bindings, and after a second time as well" "include /usr/local/etc/sway/config output eDP-1 transform 270" "$(paste -sd' ' "${_skel}/sway/config")"
+assert_eq "niri writes its own settings when there are none: ours are in a file next to them" "no 1" "$([[ -e "${_skel}/niri/config.kdl" ]] && echo yes || echo no) $(grep -c 'transform "270"' "${_skel}/niri/gpd-rotation.kdl")"
+assert_eq "…and the note says which line to add" "1" "$(grep -c 'include "gpd-rotation.kdl"' "${T}/g/note")"
 _close() { ( ELI_DIR="${T}/eli"; mkdir -p "${ELI_DIR}"; touch "${ELI_DIR}/da0p3.eli" "${ELI_DIR}/da1p3.eli"; TARGET_DISK=da0 _TARGET_MOUNTED="$1"; : > "${CALLS}"; gpart() { printf '=> 40 99 da0 GPT\n 40 9 da0p1 efi\n 50 9 da0p3 freebsd-ufs\n'; }; geli() { echo "$*" >> "${CALLS}"; }; close_encrypted 2>/dev/null ); paste -sd' ' "${CALLS}"; }
 assert_eq "the encrypted disk is closed at the end, no other one; still mounted: not" "detach /dev/da0p3.eli|" "$(_close 0)|$(_close 1)"
 assert_eq "…only when all is done: --resume needs it open" "1 0" "$(sed -n '/^run_post_install()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted) $(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c close_encrypted)"

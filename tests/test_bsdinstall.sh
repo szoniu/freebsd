@@ -215,7 +215,7 @@ assert_not_contains "UFS+BIOS has no efi ESP"      "260M efi"     "${BSDINSTALL_
 BOOT_TYPE="UEFI"; export BOOT_TYPE
 bsdinstall_generate_script
 assert_contains     "UFS+UEFI has efi ESP"            "260M efi"     "${BSDINSTALL_SCRIPT}"
-assert_not_contains "UFS+UEFI has no freebsd-boot"    "freebsd-boot" "${BSDINSTALL_SCRIPT}"
+assert_eq "UFS+UEFI has no freebsd-boot" "0" "$(grep '^PARTITIONS=' "${BSDINSTALL_SCRIPT}" | grep -c freebsd-boot)"
 rm -f "${BSDINSTALL_SCRIPT}"
 
 # ---------------------------------------------------------------------------

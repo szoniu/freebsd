@@ -33,6 +33,7 @@ cat > "${T}/bin/gpart" <<'SH'
 #!/bin/sh
 echo "gpart $*" >> "${CALLS}"
 case "$*" in *"${GPART_FAILS:-nothing}"*) exit 1 ;; esac
+if [ "$1" = show ]; then printf '=>  40  99  da0  GPT\n  40  1024    1  freebsd-boot  (512K)\n'; fi
 if [ "$1" = modify ]; then mkdir -p "${OWN_DEV}/gpt"; : > "${OWN_DEV}/gpt/$5"; fi
 if [ "$1" = add ]; then n=$(( $(cat "${CALLS}.n" 2>/dev/null || echo 0) + 1 )); echo $n > "${CALLS}.n"; for d; do :; done; echo "${d}p${n} added"; fi
 SH

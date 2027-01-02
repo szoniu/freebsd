@@ -330,6 +330,8 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
   has the line for `wheel` commented out, so `_priv_tool_rules` writes `sudoers.d/wheel`.
 - **What `pw` would refuse is known before the disk is erased** (`account_problem`). The `/etc` of the medium is compared
   with, and groups with `BASE_GROUPS` as well: run from an installed FreeBSD, `/etc/group` has those of its packages.
+- **Boot code for UFS and BIOS is written by us** (`ufs_plain_part`): `partedit` does it only on a medium that was itself
+  started in BIOS mode, and the disk made on one with UEFI did not start (tried on 02.01.2027).
 - **`seatd`, not elogind/systemd-logind, for Wayland.** Install `wayland seatd dbus`, `sysrc
   seatd_enable=YES dbus_enable=YES`, and **`sysrc seatd_group=video; pw groupmod video -m USER`** (commonly forgotten →
   the compositor fails silently). `elogind` and `seatd` conflict — pick seatd.
