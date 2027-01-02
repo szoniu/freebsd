@@ -422,7 +422,7 @@ RULES
 }
 
 _emit_setup_script() {
-    # Empty is an answer: none. pw takes a space for a part of the name
+    # Empty is an answer: none
     local groups="${USER_GROUPS-wheel,operator,video}"; groups="${groups// /}"
     # %q-quote every user-controlled value that becomes a /bin/sh TOKEN in the
     # generated setup script, so a FULLNAME / TIMEZONE / KEYMAP / group list
