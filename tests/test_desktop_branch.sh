@@ -13,7 +13,7 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/desktop-branch.XXXXXX")"
 trap 'rm -rf "${T}"' EXIT
 export LOG_FILE="${T}/test.log"; : > "${LOG_FILE}"
 
-for m in constants logging utils desktop; do source "${LIB_DIR}/${m}.sh"; done
+for m in constants logging utils bsdinstall desktop; do source "${LIB_DIR}/${m}.sh"; done
 source "${SCRIPT_DIR}/tui/pkg_branch_config.sh"
 
 PASS=0 FAIL=0
@@ -57,6 +57,7 @@ assert_eq "kde from quarterly goes on" "goes on with quarterly" "$(_check kde ly
 assert_eq "a server goes on" "goes on with latest" "$(_check none none latest)"
 touch "${T}/offline"; assert_eq "nobody can tell: goes on, as before" "goes on with latest" "$(_check kde ly latest)"; rm "${T}/offline"
 assert_eq "in neither branch: stops, and does not send anybody to the other one" "no" "$(out=$(_check mate lightdm latest); [[ "${out}" == DIED* && "${out}" != *PKG_BRANCH=* ]] && echo no || echo "${out}")"
+assert_eq "hyprland in neither branch: goes on, its phase says how to build it" "goes on with latest" "$(_check hyprland none latest)"
 NON_INTERACTIVE=0
 dialog_yesno() { echo "$2" > "${T}/question"; return "${ANSWER}"; }
 ANSWER=0; assert_eq "somebody is there and says yes: the other branch" "goes on with quarterly" "$(_check kde ly latest)"
@@ -76,6 +77,39 @@ assert_eq "niri: latest, as before" "latest" "$(_wizard niri none)"
 assert_eq "…without a window" "no" "$([[ -e "${T}/window" ]] && echo yes || echo no)"
 assert_eq "in neither branch: the choice stays with the person, the window says so once" "latest" "$(_wizard mate lightdm)"
 assert_eq "server: quarterly, and nobody is asked" "quarterly 0" "$(: > "${T}/asked"; echo "$(_wizard none none) $(wc -l < "${T}/asked" | tr -d ' ')")"
+
+echo "=== an installation that goes on: the base system is there, with a branch of its own ==="
+# preflight runs at every --resume, and the branch gets into the new system with the base
+# system only: a "yes" there changed a variable, and pkg went on asking the old branch
+eval "$(sed -n '/^preflight_checks() {/,/^}/p' "${SCRIPT_DIR}/install.sh")"
+is_root() { :; }; is_supported_arch() { :; }; ensure_dns() { :; }; has_network() { :; }; check_dependencies() { :; }
+export CHECKPOINT_DIR="${T}/checkpoints" MOUNTPOINT="${T}/mnt"; mkdir -p "${CHECKPOINT_DIR}"
+_preflight() { rm -f "${T}/question"; ( export DESKTOP_TYPE=kde DISPLAY_MANAGER=ly PKG_BRANCH=latest; preflight_checks; echo "goes on with ${PKG_BRANCH}" ) 2>/dev/null || true; }
+ANSWER=1 NON_INTERACTIVE=1
+assert_eq "nothing installed yet: preflight stops" "DIED" "$(out=$(_preflight); echo "${out%%:*}")"
+touch "${CHECKPOINT_DIR}/bsdinstall"
+assert_eq "base system there: preflight neither stops nor asks" "goes on with latest no" "$(_preflight) $([[ -e "${T}/question" ]] && echo asked || echo no)"
+
+_phase() {
+    rm -rf "${MOUNTPOINT}" "${T}/question" "${T}/order"; mkdir -p "${MOUNTPOINT}$(dirname "${PKG_REPO_CONF}")"
+    _emit_pkg_repo_conf "$1" | sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" | sh
+    chroot_pkg() { echo "install $* from $(sed -n 's/.*(PKG_BRANCH=\([a-z]*\)).*/\1/p' "${MOUNTPOINT}${PKG_REPO_CONF}")" >> "${T}/order"; }
+    chroot_sh() { case "$1" in *PKGREPO*) sed "s#/usr/local#${MOUNTPOINT}/usr/local#g" <<< "$1" | sh ;; *"pkg upgrade"*) echo upgrade >> "${T}/order" ;; esac; }
+    chroot_devfs_rule_add() { :; }; try() { shift; "$@"; }
+    ( export DESKTOP_TYPE="$2" DISPLAY_MANAGER="" PKG_BRANCH=latest USERNAME=""; desktop_install ) >/dev/null 2>&1 || echo "stopped"
+}
+NON_INTERACTIVE=0 ANSWER=0; _phase latest kde
+assert_eq "yes: pkg of the new system asks the other branch" "install x11/kde from quarterly" "$(grep -E '^install x11/kde' "${T}/order")"
+assert_eq "…before the first package, and those of the old one are replaced" "upgrade" "$(head -1 "${T}/order")"
+ANSWER=1; _phase latest kde
+assert_eq "no: as it was, the phase says what is missing" "install x11/kde from latest" "$(grep -E '^install x11/kde' "${T}/order")"
+ANSWER=0; _phase quarterly kde
+assert_eq "the branch is read from the new system, not from the settings: nobody is asked twice" "no" "$([[ -e "${T}/question" ]] && echo asked || echo no)"
+NON_INTERACTIVE=1; _phase latest kde
+assert_eq "nobody there: it does not mix branches on its own" "install x11/kde from latest" "$(grep -E '^install x11/kde' "${T}/order")"
+NON_INTERACTIVE=0; _phase latest mate
+assert_eq "in neither branch: nobody is asked" "no" "$([[ -e "${T}/question" ]] && echo asked || echo no)"
+rm -f "${CHECKPOINT_DIR}/bsdinstall"; NON_INTERACTIVE=1
 
 echo "=== the phase takes the same packages as the check ==="
 chroot_pkg() { echo "$*" >> "${T}/installed"; }; chroot_sh() { :; }; chroot_devfs_rule_add() { :; }; try() { shift; "$@"; }
