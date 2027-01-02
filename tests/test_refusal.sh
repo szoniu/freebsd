@@ -339,6 +339,8 @@ assert_eq "a disk cannot write into the window about it" "0 0 1" "$(_shown nda0 
 printf "LABEL 0 \n    name: 'x\n    vdev_children: part[\$(touch\${IFS}${T}/pwned)]\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
 assert_eq "…nor run anything: what should be a number is one, or nothing" "0 nda0 no" "$(_shown nda0) $([[ -e "${T}/pwned" ]] && echo yes || echo no)"
 assert_eq "…and it cannot hide that the pool has more disks" "yes" "$(_has 'ZFS pool x is on more disks')"
+printf "LABEL 0 \n    name: 'y\n    vdev_children: 1\n'\n    vdev_children: 2\n        path: '/dev/nda0p4'\n" > "${T}/zfs-on-nda0p4"
+assert_eq "…not with a number either" "yes" "$(_shown nda0 >/dev/null; _has 'ZFS pool y is on more disks')"
 _zfs_label nda0p4 'tank backup' 1 /dev/nda0p4; _zfs_label nda0p3 tank 2 /dev/nda0p3
 assert_eq "…nor the one of another pool, with a name that has the other in it" "yes" "$(_zfs_label nda0p1 'my tank backup' 1 /dev/nda0p1; _shown nda0 >/dev/null; _has 'ZFS pool tank is on more disks')"
 rm "${T}"/zfs-on-*
