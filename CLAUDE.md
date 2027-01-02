@@ -316,7 +316,8 @@ Use `einfo/ewarn/eerror/elog`; `die` aborts.
 - **What we hand to `bsdinstall` leaves no hashes behind.** It keeps two copies of its script in `TMPDIR`, 0644 and for
   good: it gets a directory of its own (`_BSDINSTALL_TMP`), deleted afterwards, and the copy in the new system makes itself
   0700. Its log is in that directory too, so after a failure it is added to ours, through `_without_hashes`. The config
-  file keeps them (0600), a preset only when somebody says so. `ROOTPASS_ENC` is not used: a script is never asked for it.
+  file keeps them (0600), a preset only when somebody says so. `HUP` has a trap of its own: with the terminal gone while
+  a menu waits, bash ends without the one for `EXIT`. `ROOTPASS_ENC` is not used: a script is never asked for it.
 - **The passphrase of the disk is asked for by us, with ZFS as well,** and `own_zfsboot` hands it over. The window of
   `zfsboot` took letters the loader has no keys for and cut off spaces at the ends, without a word. New FreeBSD: when
   `zfsboot_takes_passphrase` says no, `zfsboot` asks by itself, and the installer says what it takes.

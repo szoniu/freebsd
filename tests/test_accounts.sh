@@ -115,6 +115,9 @@ assert_eq "…nothing is left of it" "0" "$(find "${T}/tmp" -name '*bsdinstall*'
 assert_eq "it failed: what it says about that is in our log, without the hashes" "1 1 0" "$(grep -c 'no such sector' "${LOG_FILE}") $(grep -c 'x <hash> y <hash> z' "${LOG_FILE}") $(grep -c '[$]a' "${LOG_FILE}")"
 assert_eq "…and it does not pass for done" "" "$(BSD_FAILS=1 _bsd)"
 assert_eq "the exit trap deletes it as well" "1" "$(sed -n '/^cleanup()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c remove_bsdinstall_tmp)"
+# Measured in a VM: waiting at a menu, started from an interactive shell, and the terminal gone. Without a
+# trap of its own for that signal bash ends there and then, and the passphrase stays in /tmp
+assert_eq "the terminal goes away while it waits for an answer: everything is deleted as well" "3" "$( ( eval "$(grep -E "^trap .*(EXIT|INT|TERM|HUP)\$" "${SCRIPT_DIR}/install.sh")"; trap -p INT TERM HUP; trap - EXIT ) | grep -c "cleanup; exit")"
 _dry() { ( DRY_RUN=1 FS_PROFILE=ufs TARGET_DISK=da0 HOSTNAME=box USERNAME=jan ROOT_PASSWORD_HASH="$1"; bsdinstall_run ) > "${T}/dry" 2>&1; echo "$(grep -c 'salt' "${T}/dry") $(grep -c '<hash>' "${T}/dry")"; }
 assert_eq "a dry run shows the script without the hashes, of whatever kind" "0 1|0 1|0 1" "$(_dry '$6$salt$hash')|$(_dry '$2b$10$salt')|$(_dry '$5$rounds=5000$salt$x')"
 _phases() { ( export ROOT_PASSWORD_HASH='$6$a$r' USER_PASSWORD_HASH='$6$a$u'; validate_config() { :; }; may_be_erased() { :; }; save_progress_on_target() { :; }; _run_phase() { env | grep -c PASSWORD_HASH; }; DRY_RUN=1; screen_progress 2>/dev/null ) | sort -u | paste -sd' ' -; }

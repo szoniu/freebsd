@@ -106,6 +106,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap - EXIT; cleanup; exit 130' INT
 trap 'trap - EXIT; cleanup; exit 143' TERM
+# Of its own: while it waits for an answer and the terminal goes away, bash does not get to
+# the one for EXIT, and the passphrase of the disk stayed in /tmp. With nohup it goes on.
+trap 'trap - EXIT; cleanup; exit 129' HUP
 
 # --- Arguments ---
 MODE="full"
